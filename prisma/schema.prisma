@@ -1,0 +1,141 @@
+// Phase 1 schema. SQLite for local development; target is PostgreSQL (UK South).
+// JSON fields are stored as strings so the schema works unchanged on both.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id             String      @id @default(cuid())
+  slug           String      @unique // form path: /apply/<slug>
+  title          String
+  location       String
+  salaryText     String
+  roleOwner      String // hiring manager (backup admin for this role)
+  questionsJson  String // WrittenQuestion[]
+  templatesJson  String // EmailTemplates
+  createdAt      DateTime    @default(now())
+  cycles         Cycle[]
+  candidates     Candidate[]
+}
+
+model Cycle {
+  id                 String      @id @default(cuid())
+  roleId             String
+  role               Role        @relation(fields: [roleId], references: [id])
+  kickOffDate        String // YYYY-MM-DD, UK date
+  closeDate          String // YYYY-MM-DD, UK date; form closes at end of this day (Europe/London)
+  settingsJson       String // CycleSettings (pre-screen thresholds, offsets, delays, scheduling)
+  universitiesJson   String // University[] snapshot taken at kick-off
+  rankingEditions    String // which ranking editions the snapshot is from
+  createdAt          DateTime    @default(now())
+  candidates         Candidate[]
+}
+
+model Candidate {
+  id                 String   @id @default(cuid())
+  roleId             String
+  role               Role     @relation(fields: [roleId], references: [id])
+  cycleId            String
+  cycle              Cycle    @relation(fields: [cycleId], references: [id])
+
+  // Status: Applied | Held for review | Pre-screen passed | ... | Rejected | Withdrawn – no response
+  status             String
+  rejectedStage      String? // e.g. "Pre-screen" when status is Rejected
+
+  firstName          String
+  lastName           String
+  email              String
+  phone              String
+  linkedIn           String?
+  source             String
+  sourceOther        String?
+
+  rightToWork        Boolean
+  needsSponsorship   Boolean?
+  startMonth         String // YYYY-MM
+
+  applicationJson    String // degrees + written answers (ApplicationInput minus EO)
+  adjustments        String?
+  eoRef              String?  @unique // links to EqualOpportunities.ref only
+
+  prescreenOutcome   String // pass | reject | review (the automatic result)
+  prescreenChecks    String // PrescreenCheck[]
+  overrideOutcome    String? // pass | reject | review (Kat's override)
+  overrideReason     String?
+  overrideBy         String?
+  overrideAt         DateTime?
+  manualChecksJson   String   @default("{}") // { cvLength, companyName, english } -> "ok" | "issue" | null
+
+  submittedAt        DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  documents          Document[]
+  emails             EmailLog[]
+  audit              AuditLog[]
+}
+
+// Equal opportunities answers, stored apart from the candidate:
+// no name, email or university. Linked only by a random ref.
+model EqualOpportunities {
+  id          String   @id @default(cuid())
+  ref         String   @unique
+  answersJson String
+  createdAt   DateTime @default(now())
+}
+
+model Document {
+  id           String    @id @default(cuid())
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id])
+  kind         String // cv_original | cv_redacted (phase 2)
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String // encrypted file on disk / blob storage
+  createdAt    DateTime  @default(now())
+}
+
+// Email log doubles as the scheduled-email queue.
+model EmailLog {
+  id           String    @id @default(cuid())
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id])
+  template     String // confirmation | prescreenRejection | ...
+  toAddress    String
+  fromAddress  String
+  subject      String
+  body         String
+  status       String // scheduled | sent | cancelled | blocked | failed
+  sendAfter    DateTime
+  sentAt       DateTime?
+  cancelledAt  DateTime?
+  cancelledBy  String?
+  error        String?
+  createdAt    DateTime  @default(now())
+}
+
+// What the mock mail adapter "sent". Replaced by Microsoft Graph in phase 5.
+model MockMailbox {
+  id          String   @id @default(cuid())
+  fromAddress String
+  toAddress   String
+  subject     String
+  body        String
+  sentAt      DateTime @default(now())
+}
+
+model AuditLog {
+  id          String     @id @default(cuid())
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id])
+  actor       String
+  action      String // view | create | override | cancel_email | update_settings | ...
+  detail      String?
+  at          DateTime   @default(now())
+}
