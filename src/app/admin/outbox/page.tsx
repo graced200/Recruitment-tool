@@ -2,19 +2,20 @@ import { db } from "@/lib/db";
 import { formatUkDateTime } from "@/lib/dates";
 import { processDueEmails } from "@/lib/mail/queue";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/adminGuard";
+import { requireKat } from "@/lib/auth/current";
 
 export const dynamic = "force-dynamic";
 
 async function runWorkerNow() {
   "use server";
-  requireAdmin();
+  await requireKat();
   await processDueEmails();
   revalidatePath("/admin/outbox");
 }
 
 // What the mock mail adapter has "sent". In the live build this is the careers mailbox.
 export default async function Outbox() {
+  await requireKat();
   const [mail, scheduled] = await Promise.all([
     db.mockMailbox.findMany({ orderBy: { sentAt: "desc" }, take: 50 }),
     db.emailLog.count({ where: { status: "scheduled" } }),

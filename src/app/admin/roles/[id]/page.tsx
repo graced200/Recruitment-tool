@@ -3,18 +3,24 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { formatMonth, formatUkDateTime, latestStartMonth, ukLocalToInstant } from "@/lib/dates";
 import { isCycleLocked } from "@/lib/roles";
+import { requireRoleManager } from "@/lib/auth/current";
 import { parseSettings, type WrittenQuestion } from "@/lib/settings";
-import { parseTemplates, TEMPLATE_LABELS, type TemplateKey } from "@/lib/mail/templates";
+import { isBuiltIn, parseTemplates, PLACEHOLDERS } from "@/lib/mail/templates";
 import type { University } from "@/lib/universities";
-import { ActionForm } from "../Forms";
-import { updateCycleAction, updateDetailsAction, updateTemplateAction } from "../actions";
+import { ActionForm } from "../../ActionForm";
+import { createTemplateAction, deleteTemplateAction, updateCycleAction, updateDetailsAction, updateTemplateAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function RolePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const role = await db.role.findUnique({ where: { id }, include: { cycles: { orderBy: { createdAt: "desc" }, take: 1 } } });
+  await requireRoleManager(id);
+  const role = await db.role.findUnique({
+    where: { id },
+    include: { cycles: { orderBy: { createdAt: "desc" }, take: 1 }, owners: { include: { user: true } } },
+  });
   if (!role || !role.cycles[0]) notFound();
+  const owners = role.owners.map((o) => o.user.name);
   const cycle = role.cycles[0];
   const settings = parseSettings(cycle.settingsJson);
   const questions = JSON.parse(role.questionsJson) as WrittenQuestion[];
@@ -37,7 +43,7 @@ export default async function RolePage({ params }: { params: Promise<{ id: strin
             <div className="field"><label htmlFor="title">Role title</label><input id="title" name="title" type="text" defaultValue={role.title} /></div>
             <div className="field"><label htmlFor="location">Location</label><input id="location" name="location" type="text" defaultValue={role.location} /></div>
             <div className="field"><label htmlFor="salaryText">Salary text</label><input id="salaryText" name="salaryText" type="text" defaultValue={role.salaryText} /></div>
-            <div className="field"><label htmlFor="roleOwner">Role owner (backup)</label><input id="roleOwner" name="roleOwner" type="text" defaultValue={role.roleOwner} /></div>
+            <div className="field"><label>Role owner (backup)</label><p style={{ margin: "6px 0 0" }}>{owners.length ? owners.join(", ") : <span className="muted">None yet. Set on the Staff page.</span>}</p></div>
           </div>
         </ActionForm>
       </div>
@@ -90,18 +96,47 @@ export default async function RolePage({ params }: { params: Promise<{ id: strin
 
       <div className="card">
         <h2>Email templates</h2>
-        <p className="small muted">Placeholders: {"{{firstName}}"}, {"{{lastName}}"}, {"{{roleTitle}}"}. All emails send from the careers address.</p>
-        {(Object.keys(TEMPLATE_LABELS) as TemplateKey[]).map((k) => (
+        <p className="small muted">
+          All emails send from the careers address. Placeholders are filled from the candidate&apos;s record, and an email
+          won&apos;t send if one of its placeholders has nothing to fill it.
+        </p>
+        <details className="small" style={{ marginBottom: 8 }}>
+          <summary style={{ cursor: "pointer" }}>Placeholders you can use</summary>
+          <table style={{ marginTop: 6 }}>
+            <tbody>
+              {PLACEHOLDERS.map((p) => <tr key={p.key}><td><code>{`{{${p.key}}}`}</code></td><td>{p.description}</td></tr>)}
+            </tbody>
+          </table>
+        </details>
+        {Object.entries(templates).map(([k, t]) => (
           <details key={k} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
-            <summary style={{ cursor: "pointer", fontWeight: 500 }}>{TEMPLATE_LABELS[k]}</summary>
+            <summary style={{ cursor: "pointer", fontWeight: 500 }}>
+              {t.name} {isBuiltIn(k) ? <span className="pill na">Sent by the tool</span> : <span className="pill neutral">Created by you</span>}
+            </summary>
             <div style={{ marginTop: 10 }}>
               <ActionForm action={updateTemplateAction.bind(null, role.id, k)} submit="Save template">
-                <div className="field"><label>Subject</label><input name="subject" type="text" defaultValue={templates[k].subject} /></div>
-                <div className="field"><label>Body</label><textarea name="body" rows={8} defaultValue={templates[k].body} /></div>
+                {!isBuiltIn(k) && <div className="field"><label>Name</label><input name="name" type="text" defaultValue={t.name} /></div>}
+                <div className="field"><label>Subject</label><input name="subject" type="text" defaultValue={t.subject} /></div>
+                <div className="field"><label>Body</label><textarea name="body" rows={8} defaultValue={t.body} /></div>
               </ActionForm>
+              {!isBuiltIn(k) && (
+                <form action={deleteTemplateAction.bind(null, role.id, k)} style={{ marginTop: 8 }}>
+                  <button className="btn small secondary">Delete template</button>
+                </form>
+              )}
             </div>
           </details>
         ))}
+        <details style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
+          <summary style={{ cursor: "pointer", fontWeight: 500 }}>+ New template</summary>
+          <div style={{ marginTop: 10 }}>
+            <ActionForm action={createTemplateAction.bind(null, role.id)} submit="Create template">
+              <div className="field"><label>Name</label><input name="name" type="text" /></div>
+              <div className="field"><label>Subject</label><input name="subject" type="text" /></div>
+              <div className="field"><label>Body</label><textarea name="body" rows={8} defaultValue={"Dear {{firstName}},\n\n\n\nBest wishes,\n\nThe STL Partners recruitment team"} /></div>
+            </ActionForm>
+          </div>
+        </details>
       </div>
     </div>
   );

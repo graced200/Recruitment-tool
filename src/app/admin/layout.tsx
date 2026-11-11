@@ -1,21 +1,11 @@
-import Link from "next/link";
-import { requireAdmin } from "@/lib/adminGuard";
+import { requireAdminArea } from "@/lib/auth/current";
+import StaffBar from "../StaffBar";
 
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  requireAdmin();
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  const viewer = await requireAdminArea();
   return (
     <>
-      <header className="topbar">
-        <Link className="brand" href="/admin">STL <span>Recruitment</span></Link>
-        <nav>
-          <Link href="/admin">Candidates</Link>
-          <Link href="/admin/roles">Roles &amp; cycles</Link>
-          <Link href="/admin/outbox">Outbox (mock)</Link>
-        </nav>
-      </header>
-      <div className="devnote">
-        Development build: no sign-in yet (phase 2). Emails go to the mock outbox, not to real inboxes.
-      </div>
+      <StaffBar viewer={viewer} />
       {children}
     </>
   );

@@ -4,15 +4,19 @@ STL Partners' in-house recruitment tool for the Graduate Consultant role, built 
 *Recruitment tool – build specification* (11 Nov 2026). Spec clarifications are in
 [DECISIONS.md](DECISIONS.md).
 
-## Status: Phase 1
+## Status: Phases 1 and 2
 
-Built: role and cycle setup, the application form, the confirmation email, the pre-screen,
+**Phase 1**: role and cycle setup, the application form, the confirmation email, the pre-screen,
 and Kat's review queue (pre-screen checks with reasons, overrides, manual checks, scheduled
 rejection emails that can be cancelled within 24 hours, and an audit history).
 
-Not yet built: sign-in and access rules (phase 2), CV redaction and screening (phase 2),
-Round 1 scheduling (phase 3), scoring (phase 4), and the live Microsoft 365 connection,
-data retention and launch (phase 5).
+**Phase 2**: staff sign-in (mock until Microsoft 365 is approved), access rules, CV redaction,
+CV screening and scoring, and CV screening rejections with the 24-hour delay. Also from the
+updated spec: Kat can create her own email templates, with placeholders for round, date and
+time, booking link, format and interviewers; and the Round 1 invite asks about adjustments.
+
+Not yet built: Round 1 scheduling, adjustments replies and recording Round 2 dates (phase 3), interview scoring and
+ranked lists (phase 4), and the live Microsoft 365 connection, data retention and launch (phase 5).
 
 ## Running it
 
@@ -20,15 +24,17 @@ Needs Node.js (installed per-user in `%LOCALAPPDATA%\Programs\nodejs`).
 
 ```
 npm install
-copy .env.example .env      # then set FILE_ENCRYPTION_KEY
+copy .env.example .env      # then set FILE_ENCRYPTION_KEY and SESSION_SECRET
 npm run db:reset            # creates the database and seeds the demo data
 npm run dev                 # http://localhost:3000
 npm run worker              # sends scheduled emails when due (separate terminal)
-npm test                    # pre-screen unit tests and phase 1 scenarios
+npm test                    # unit tests and the phase 1–2 scenarios
 ```
 
 - Application form: http://localhost:3000/apply/graduate-consultant-2027
+- Staff sign-in: http://localhost:3000/signin (development: pick a made-up user)
 - Kat's review queue: http://localhost:3000/admin
+- A screener's list: http://localhost:3000/screen
 - Emails the tool "sent": http://localhost:3000/admin/outbox (mock; nothing leaves the computer)
 
 ## Phase 1 test plan
@@ -43,7 +49,21 @@ npm test                    # pre-screen unit tests and phase 1 scenarios
 | 6 | Written answer outside its word limit, or blank | Pass (automated test, and checked in the browser) |
 | 7 | Kat cancels a scheduled rejection within 24 hours | Pass (automated test, and checked in the browser) |
 
+## Phase 2 test plan
+
+| # | Scenario | Result |
+|---|---|---|
+| 8 | Screener opens an assigned candidate | Pass (automated test, and checked in the browser) |
+| 9 | Screener opens an unassigned candidate, or another role | Pass (automated test, and checked in the browser) |
+| 10 | Screener submits a CV score | Pass (automated test, and checked in the browser) |
+
+#17 (blind scoring) is also covered by an automated test of the access rule; its full check comes with interview scoring in phase 4.
+
 ## Placeholders to replace before launch
+
+- **CV screening criteria**: the four CV skills and the descriptors for every score should come
+  from the scoring framework workbook (`src/lib/criteria.ts`). The structure (4 × 1–3, writing
+  and fit 1–4, total 20) follows the spec; the wording is a placeholder.
 
 - **University list**: the 28 UK universities and QS top 50 should come from the scoring
   framework workbook. The current list is public Russell Group data, a best guess at the
@@ -64,5 +84,9 @@ npm test                    # pre-screen unit tests and phase 1 scenarios
 - The email log is also the queue; `scripts/worker.ts` sends anything due.
 - Equal opportunities answers are stored in their own table, linked only by a random reference.
 - CVs are stored encrypted (AES-256-GCM).
-- Admin pages have no sign-in until phase 2. They are only served when
-  `ALLOW_UNAUTHENTICATED_ADMIN=true`, and never when `APP_ENV=live`.
+- Access rules are in one file (`src/lib/access.ts`). Sign-in is a signed, httpOnly session
+  cookie; development sign-in (`AUTH_MODE=mock`) is refused when `APP_ENV=live`.
+- CV redaction extracts the CV's text and redacts it into a plain-text copy, which Kat checks
+  and can edit before releasing it to the screener. A text copy can't leak anything hidden
+  under a black box, but it loses the CV's layout. Scanned PDFs and old .doc files can't be
+  read automatically, so Kat pastes their text in by hand.

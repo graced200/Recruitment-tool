@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { formatUkDate } from "@/lib/dates";
-import { ActionForm } from "./Forms";
+import { requireAdminArea } from "@/lib/auth/current";
+import { ActionForm } from "../ActionForm";
 import { createRoleAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function Roles() {
+  const v = await requireAdminArea();
   const roles = await db.role.findMany({
+    where: v.isAdmin ? {} : { id: { in: v.ownedRoleIds } },
     orderBy: { createdAt: "desc" },
     include: { cycles: { orderBy: { createdAt: "desc" }, take: 1 }, _count: { select: { candidates: true } } },
   });
@@ -31,7 +34,7 @@ export default async function Roles() {
         </table>
       </div>
 
-      <div className="card">
+      {v.isAdmin && <div className="card">
         <h2>New role</h2>
         <p className="small muted">Starts with the default criteria, questions, email templates and cycle settings, which you can then edit.</p>
         <ActionForm action={createRoleAction} submit="Create role">
@@ -40,13 +43,13 @@ export default async function Roles() {
             <div className="field"><label htmlFor="slug">Form path</label><input id="slug" name="slug" type="text" placeholder="e.g. consultant-2027" required /></div>
             <div className="field"><label htmlFor="location">Location</label><input id="location" name="location" type="text" required /></div>
             <div className="field"><label htmlFor="salaryText">Salary text</label><input id="salaryText" name="salaryText" type="text" required /></div>
-            <div className="field"><label htmlFor="roleOwner">Role owner (backup)</label><input id="roleOwner" name="roleOwner" type="text" required /></div>
+            <div className="field"><label>Role owner (backup)</label><p className="small muted" style={{ margin: 0 }}>Set on the Staff page after creating the role.</p></div>
             <div />
             <div className="field"><label htmlFor="kickOffDate">Kick-off date</label><input id="kickOffDate" name="kickOffDate" type="date" required /></div>
             <div className="field"><label htmlFor="closeDate">Application close date</label><input id="closeDate" name="closeDate" type="date" required /></div>
           </div>
         </ActionForm>
-      </div>
+      </div>}
     </div>
   );
 }

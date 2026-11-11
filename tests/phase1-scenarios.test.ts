@@ -6,6 +6,7 @@ import { cancelEmail, processDueEmails } from "@/lib/mail/queue";
 import { overridePrescreen, submitApplication } from "@/lib/applications";
 import { DEMO_CANDIDATES, GC_SLUG, demoApplication, demoPdf, filler, seedGraduateConsultantRole } from "@/lib/seedData";
 import { readDecrypted } from "@/lib/storage";
+import { resetCandidates, resetDb } from "./helpers";
 
 const NOW = new Date("2027-01-20T10:00:00Z"); // during the cycle
 const HOUR = 3600_000;
@@ -18,17 +19,11 @@ async function apply(app: Record<string, unknown>, at = NOW) {
 }
 
 beforeAll(async () => {
+  await resetDb();
   await seedGraduateConsultantRole();
 });
 
-beforeEach(async () => {
-  await db.auditLog.deleteMany();
-  await db.emailLog.deleteMany();
-  await db.mockMailbox.deleteMany();
-  await db.document.deleteMany();
-  await db.candidate.deleteMany();
-  await db.equalOpportunities.deleteMany();
-});
+beforeEach(resetCandidates);
 
 describe("Phase 1 test plan", () => {
   it("#1 demo pass candidate (2:1 Leicester, top-tier masters at LSE): pass; confirmation sent from the careers address", async () => {
@@ -148,7 +143,7 @@ describe("Phase 1 supporting rules", () => {
 
   it("override from reject to pass cancels the pending rejection email, and is logged", async () => {
     const { candidate } = await apply(DEMO_CANDIDATES.reject);
-    await overridePrescreen(candidate.id, "pass", "Start date agreed with hiring manager", new Date(NOW.getTime() + HOUR));
+    await overridePrescreen(candidate.id, "pass", "Start date agreed with hiring manager", "Kat", new Date(NOW.getTime() + HOUR));
     const c = await db.candidate.findUniqueOrThrow({ where: { id: candidate.id }, include: { emails: true } });
     expect(c.status).toBe("Pre-screen passed");
     expect(c.emails.find((e) => e.template === "prescreenRejection")!.status).toBe("cancelled");
@@ -158,7 +153,7 @@ describe("Phase 1 supporting rules", () => {
   it("override to reject schedules the rejection 24 hours after Kat's decision", async () => {
     const { candidate } = await apply(DEMO_CANDIDATES.review);
     const at = new Date(NOW.getTime() + 5 * HOUR);
-    await overridePrescreen(candidate.id, "reject", "Grade equivalent below 2:1", at);
+    await overridePrescreen(candidate.id, "reject", "Grade equivalent below 2:1", "Kat", at);
     const e = await db.emailLog.findFirstOrThrow({ where: { candidateId: candidate.id, template: "prescreenRejection" } });
     expect(e.sendAfter.getTime()).toBe(at.getTime() + 24 * HOUR);
   });

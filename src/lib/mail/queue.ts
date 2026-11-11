@@ -16,12 +16,17 @@ type ScheduleOpts = {
 export async function scheduleEmail({ candidateId, template, sendAfter, extraVars = {} }: ScheduleOpts) {
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { role: true } });
   const t = parseTemplates(c.role.templatesJson)[template];
-  const { subject, body } = renderTemplate(t, {
+  if (!t) throw new Error(`No "${template}" email template for this role`);
+  const { subject, body, missing } = renderTemplate(t, {
     firstName: c.firstName,
     lastName: c.lastName,
+    fullName: `${c.firstName} ${c.lastName}`,
     roleTitle: c.role.title,
     ...extraVars,
   });
+  if (missing.length > 0) {
+    throw new Error(`"${t.name}" can't be sent yet: nothing to fill ${missing.map((m) => `{{${m}}}`).join(", ")}`);
+  }
   return db.emailLog.create({
     data: {
       candidateId,

@@ -16,12 +16,72 @@ model Role {
   title          String
   location       String
   salaryText     String
-  roleOwner      String // hiring manager (backup admin for this role)
   questionsJson  String // WrittenQuestion[]
   templatesJson  String // EmailTemplates
+  criteriaJson   String      @default("{}") // ScoringCriteria per stage; defaults from the scoring framework
   createdAt      DateTime    @default(now())
   cycles         Cycle[]
   candidates     Candidate[]
+  owners         RoleOwner[]
+}
+
+// Staff invited into the tool. Sign-in is with STL Microsoft 365 accounts;
+// only invited, active users get in.
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  isAdmin      Boolean      @default(false)
+  active       Boolean      @default(true)
+  invitedAt    DateTime     @default(now())
+  lastSignInAt DateTime?
+  ownedRoles   RoleOwner[]
+  assignments  Assignment[]
+  scores       Score[]
+}
+
+// The hiring manager (backup admin) for a role.
+model RoleOwner {
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@id([roleId, userId])
+}
+
+// Who screens or interviews which candidate.
+model Assignment {
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  stage       String // cv_screening | round1 | round2_presentation | round2_director
+  createdAt   DateTime  @default(now())
+
+  @@unique([candidateId, userId, stage])
+}
+
+// One scorer's scores for one candidate at one stage. Locks on submit.
+model Score {
+  id             String    @id @default(cuid())
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id])
+  userId         String
+  user           User      @relation(fields: [userId], references: [id])
+  stage          String
+  itemsJson      String // { criterionId, value, comment }[]
+  overallComment String?
+  total          Int
+  maxTotal       Int
+  decision       String? // cv_screening: interview | reject
+  submittedAt    DateTime?
+  reopenedAt     DateTime?
+  reopenedBy     String?
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([candidateId, userId, stage])
 }
 
 model Cycle {
@@ -72,12 +132,25 @@ model Candidate {
   overrideAt         DateTime?
   manualChecksJson   String   @default("{}") // { cvLength, companyName, english } -> "ok" | "issue" | null
 
+  // CV redaction: Kat checks the redacted copy, then releases it to the screener.
+  redactedAnswersJson String? // written answers as released to the screener
+  redactionReleasedAt DateTime?
+  redactionReleasedBy String?
+
+  // CV screening decision (the screener's, or Kat's override)
+  screeningDecision   String? // interview | reject
+  screeningDecisionBy String?
+  screeningDecisionAt DateTime?
+  screeningOverridden Boolean  @default(false)
+
   submittedAt        DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
   documents          Document[]
   emails             EmailLog[]
   audit              AuditLog[]
+  assignments        Assignment[]
+  scores             Score[]
 }
 
 // Equal opportunities answers, stored apart from the candidate:
@@ -93,7 +166,7 @@ model Document {
   id           String    @id @default(cuid())
   candidateId  String
   candidate    Candidate @relation(fields: [candidateId], references: [id])
-  kind         String // cv_original | cv_redacted (phase 2)
+  kind         String // cv_original | cv_redacted (text, Kat-checked)
   fileName     String
   mimeType     String
   sizeBytes    Int

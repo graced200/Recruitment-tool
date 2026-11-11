@@ -1,12 +1,8 @@
 import { db } from "./db";
 
-/** Who is acting. Phase 2 replaces this with the signed-in Microsoft 365 user. */
-export function currentActor(): string {
-  return process.env.DEV_ACTOR || "Kat (dev, no sign-in yet)";
-}
-
-export async function audit(action: string, opts: { candidateId?: string; detail?: string; actor?: string } = {}) {
+/** Every view of a candidate record and every change is logged with who and when. */
+export async function audit(action: string, opts: { actor: string; candidateId?: string; detail?: string }) {
   await db.auditLog.create({
-    data: { action, candidateId: opts.candidateId, detail: opts.detail, actor: opts.actor ?? currentActor() },
+    data: { action, candidateId: opts.candidateId, detail: opts.detail, actor: opts.actor },
   });
 }

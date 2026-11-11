@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
-import { audit, currentActor } from "./audit";
+import { audit } from "./audit";
 import { runPrescreen, type Outcome, type PrescreenInput, type FirstDegreeGrade, type MastersGrade } from "./prescreen";
 import { buildApplicationSchema, type ApplicationData } from "./validation";
 import { getRoleWithCurrentCycle, isFormOpen } from "./roles";
 import { cancelPending, scheduleEmail, sendNow } from "./mail/queue";
 import { CV_MAX_BYTES } from "./formOptions";
 import { parseSettings } from "./settings";
+import { prepareRedaction } from "./screening";
 import { detectCvType, MIME, storeEncrypted } from "./storage";
 
 export const STATUS = {
@@ -142,6 +143,12 @@ export async function submitApplication(
   if (pre.outcome === "reject") {
     await schedulePrescreenRejection(candidate.id, ctx.settings.rejectionEmailDelayHours, now);
   }
+  // Redact on upload. If the text can't be read, Kat prepares the redacted copy by hand.
+  try {
+    await prepareRedaction(candidate.id);
+  } catch (e) {
+    console.error("Redaction failed", e);
+  }
   return { ok: true, candidateId: candidate.id, outcome: pre.outcome };
 }
 
@@ -154,8 +161,7 @@ async function schedulePrescreenRejection(candidateId: string, delayHours: numbe
 }
 
 /** Kat overrides the pre-screen outcome. Logged; rejection emails follow the outcome. */
-export async function overridePrescreen(candidateId: string, outcome: Outcome, reason: string, now = new Date()) {
-  const actor = currentActor();
+export async function overridePrescreen(candidateId: string, outcome: Outcome, reason: string, actor: string, now = new Date()) {
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { cycle: true } });
   const before = c.overrideOutcome ?? c.prescreenOutcome;
   if (!reason.trim()) throw new Error("Give a reason for the override");
@@ -180,10 +186,10 @@ export const MANUAL_CHECKS = [
   { key: "english", label: "Level of English" },
 ] as const;
 
-export async function setManualCheck(candidateId: string, key: string, value: "ok" | "issue" | null) {
+export async function setManualCheck(candidateId: string, key: string, value: "ok" | "issue" | null, actor: string) {
   if (!MANUAL_CHECKS.some((m) => m.key === key)) throw new Error("Unknown check");
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId } });
   const checks = { ...JSON.parse(c.manualChecksJson), [key]: value };
   await db.candidate.update({ where: { id: candidateId }, data: { manualChecksJson: JSON.stringify(checks) } });
-  await audit("manual_check", { candidateId, detail: `${key}: ${value ?? "cleared"}` });
+  await audit("manual_check", { candidateId, actor, detail: `${key}: ${value ?? "cleared"}` });
 }
