@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 // Placeholder landing page for the careers subdomain. The public careers page stays on
 // WordPress; its "Apply now" buttons link straight to /apply/<role>.
 export default async function Home() {
-  const roles = await db.role.findMany({ orderBy: { createdAt: "desc" } });
+  const roles = await db.role.findMany({ where: { status: "Open" }, orderBy: { createdAt: "desc" } });
   return (
     <>
       <div className="hero">
@@ -26,7 +26,7 @@ export default async function Home() {
             <Link className="btn" href={`/apply/${r.slug}`}>Apply now</Link>
           </div>
         ))}
-        <p className="small muted">Staff: <Link href="/admin">recruitment admin</Link></p>
+        <p className="small muted">Staff: <Link href="/jobs">recruitment tool</Link></p>
       </div>
     </>
   );

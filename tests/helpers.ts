@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 
-const CANDIDATE_TABLES = ["auditLog", "emailLog", "mockMailbox", "score", "assignment", "document", "candidate", "equalOpportunities"] as const;
-const ALL_TABLES = [...CANDIDATE_TABLES, "roleOwner", "user", "cycle", "role"] as const;
+const CANDIDATE_TABLES = ["auditLog", "emailLog", "mockMailbox", "score", "assignment", "stageHistory", "document", "candidate", "equalOpportunities"] as const;
+const ALL_TABLES = [...CANDIDATE_TABLES, "scoreRelease", "content", "cycle", "role", "user"] as const;
 
 async function wipe(tables: readonly string[]) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -10,5 +10,5 @@ async function wipe(tables: readonly string[]) {
 
 /** Empty the whole test database (each test file starts from nothing). */
 export const resetDb = () => wipe(ALL_TABLES);
-/** Remove candidates and everything attached, keeping roles and staff. */
+/** Remove candidates and everything attached, keeping jobs and staff. */
 export const resetCandidates = () => wipe(CANDIDATE_TABLES);

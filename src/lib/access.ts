@@ -1,74 +1,111 @@
-// Access rules, in one place. Pure functions: pass in who is looking and what at.
+// Permissions, in one place. Every user sees the same layout and navigation; these
+// rules decide which records, fields and actions appear inside it.
 //
-// - Kat (admin) sees everything, including equal opportunities answers.
-// - A role owner sees everything for their role, except equal opportunities answers.
-// - A CV screener sees only the redacted CV and written answers of candidates
-//   assigned to them, once Kat has released the redacted copy.
-// - Interviewers see their round's view of assigned candidates (phases 3–4).
-// - Candidates rejected at pre-screen are visible to Kat and the role owner only.
-// - Nobody sees anything about roles they aren't part of.
+// - Kat (admin): everything.
+// - Hiring manager: Kat's rights for their own jobs, except equal opportunities data,
+//   the audit log, legal holds and choosing hiring managers.
+// - Screener: opens and scores only CV-screening candidates assigned to them.
+// - Interviewer: opens and scores only Round 1 / Round 2 candidates assigned to them.
+// - Everyone: sees every job, headline counts, and rankings under the visibility rules.
+
+import type { Stage, StageKind } from "./stages";
 
 export type Viewer = {
   id: string;
   name: string;
   email: string;
   isAdmin: boolean;
-  ownedRoleIds: string[];
+  canScreen: boolean;
+  managedJobIds: string[];
 };
 
-export type Stage = "cv_screening" | "round1" | "round2_presentation" | "round2_director";
+export type AssignmentLite = { userId: string; stage: string; conflictFlaggedAt?: Date | null };
 
-export type CandidateForAccess = {
-  id: string;
-  roleId: string;
-  status: string;
-  rejectedStage: string | null;
-  redactionReleasedAt: Date | null;
-  assignments: { userId: string; stage: string }[];
-};
+export const isJobManager = (v: Viewer, jobId: string) => v.isAdmin || v.managedJobIds.includes(jobId);
 
-/** What a viewer may see of a candidate. */
-export type CandidateView = "full" | "screener" | "interviewer" | "none";
+// ---- Top-level tabs ----
+export const canSeeReports = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
+export const canSeeHrInformation = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
 
-export const isRoleManager = (v: Viewer, roleId: string) => v.isAdmin || v.ownedRoleIds.includes(roleId);
+// ---- Kat-only ----
+export const canSeeEqualOpportunities = (v: Viewer) => v.isAdmin;
+export const canSeeAuditLog = (v: Viewer) => v.isAdmin;
+export const canSetLegalHold = (v: Viewer) => v.isAdmin;
+export const canChooseHiringManager = (v: Viewer) => v.isAdmin;
+export const canCreateJobs = (v: Viewer) => v.isAdmin;
+export const canReopenScore = (v: Viewer) => v.isAdmin;
+export const canCorrectOrDeleteCandidate = (v: Viewer) => v.isAdmin;
 
-export function candidateView(v: Viewer, c: CandidateForAccess): CandidateView {
-  if (isRoleManager(v, c.roleId)) return "full";
-  if (c.status === "Rejected" && c.rejectedStage === "Pre-screen") return "none";
-  const mine = c.assignments.filter((a) => a.userId === v.id).map((a) => a.stage);
-  if (mine.some((s) => s !== "cv_screening")) return "interviewer";
-  if (mine.includes("cv_screening") && c.redactionReleasedAt) return "screener";
-  return "none";
+/** All and Pre-screening: candidate rows for Kat and the hiring manager; counts for everyone else. */
+export const canSeeCandidateRows = (v: Viewer, jobId: string, kind: StageKind) =>
+  isJobManager(v, jobId) || (kind !== "all" && kind !== "prescreen");
+
+/** Names are hidden up to and including CV screening, except from Kat and the hiring manager. */
+export function identityRevealed(stages: Stage[], candidateStageKey: string): boolean {
+  const idx = (k: string) => stages.findIndex((s) => s.key === k);
+  const cv = stages.findIndex((s) => s.kind === "cv_screening");
+  const pre = stages.findIndex((s) => s.kind === "prescreen");
+  const boundary = cv >= 0 ? cv : pre;
+  return idx(candidateStageKey) > boundary;
 }
 
-/** Equal opportunities answers: Kat only. */
-export const canSeeEqualOpportunities = (v: Viewer) => v.isAdmin;
+export const showName = (v: Viewer, jobId: string, stages: Stage[], candidateStageKey: string) =>
+  isJobManager(v, jobId) || identityRevealed(stages, candidateStageKey);
 
-/** The original (unredacted) CV: Kat and the role owner. */
-export const canSeeOriginalCv = (v: Viewer, c: CandidateForAccess) => isRoleManager(v, c.roleId);
-
-export const canScore = (v: Viewer, c: CandidateForAccess, stage: Stage) =>
-  c.assignments.some((a) => a.userId === v.id && a.stage === stage) &&
-  (stage !== "cv_screening" || c.redactionReleasedAt !== null);
+const mine = (v: Viewer, assignments: AssignmentLite[], stagePrefix: string) =>
+  assignments.filter((a) => a.userId === v.id && a.stage.startsWith(stagePrefix));
 
 /**
- * Blind scoring: a scorer sees other scores for a stage only after submitting their
- * own, and everyone on the role sees them once every score for the stage is in.
+ * Who can open a candidate's application in a scored stage. CV screening: the assigned screener,
+ * once the redacted copy is released. Rounds: the assigned interviewers.
  */
-export function canSeeOtherScores(
+export function canOpenApplication(
   v: Viewer,
-  c: CandidateForAccess,
-  stageScores: { userId: string; submittedAt: Date | null }[],
-  stageAssigneeIds: string[],
+  c: { roleId: string; redactionReleasedAt: Date | null; assignments: AssignmentLite[]; anonymisedAt?: Date | null },
+  kind: StageKind,
 ): boolean {
-  const allIn = stageAssigneeIds.length > 0 && stageAssigneeIds.every((id) => stageScores.some((s) => s.userId === id && s.submittedAt));
-  if (allIn) return isRoleManager(v, c.roleId) || c.assignments.some((a) => a.userId === v.id);
-  if (v.isAdmin) return true;
-  return stageScores.some((s) => s.userId === v.id && s.submittedAt);
+  if (c.anonymisedAt) return false;
+  if (isJobManager(v, c.roleId)) return true;
+  if (kind === "cv_screening") return mine(v, c.assignments, "cv_screening").length > 0 && !!c.redactionReleasedAt;
+  if (kind === "round1") return mine(v, c.assignments, "round1").length > 0;
+  if (kind === "round2") return mine(v, c.assignments, "round2").length > 0;
+  return false;
 }
 
-/** Reopening a locked score: Kat only. */
-export const canReopenScore = (v: Viewer) => v.isAdmin;
+/** The scorer slot (assignment stage) this viewer can score, if any. Flagging a conflict removes it. */
+export function scoringSlot(
+  v: Viewer,
+  c: { outcome: string; redactionReleasedAt: Date | null; assignments: AssignmentLite[] },
+  kind: StageKind,
+): string | null {
+  if (c.outcome !== "active") return null;
+  const prefix = kind === "round2" ? "round2" : kind;
+  const a = mine(v, c.assignments, prefix).find((x) => !x.conflictFlaggedAt);
+  if (!a) return null;
+  if (kind === "cv_screening" && !c.redactionReleasedAt) return null;
+  return a.stage;
+}
 
-/** The admin area (queue, records, setup) is for Kat and role owners. */
-export const canUseAdminArea = (v: Viewer) => v.isAdmin || v.ownedRoleIds.length > 0;
+export type ScoreVisibility = "all" | "own" | "progress_only";
+
+/**
+ * Score visibility for one candidate in a scored stage.
+ * CV screening: everyone sees submitted scores live (with IDs).
+ * Rounds: Kat and the hiring manager always; a scorer once they've submitted their own;
+ * everyone once all scores for the round are in or scores are released early.
+ */
+export function scoreVisibility(
+  v: Viewer,
+  jobId: string,
+  kind: StageKind,
+  candidate: { assignments: AssignmentLite[]; scores: { userId: string; submittedAt: Date | null }[] },
+  roundOpen: boolean,
+): ScoreVisibility {
+  if (kind === "cv_screening") return "all";
+  if (isJobManager(v, jobId) || roundOpen) return "all";
+  const assigned = candidate.assignments.some((a) => a.userId === v.id);
+  if (assigned) return candidate.scores.some((s) => s.userId === v.id && s.submittedAt) ? "all" : "own";
+  return "progress_only";
+}
+
+export const canReleaseScores = (v: Viewer, jobId: string) => isJobManager(v, jobId);

@@ -14,6 +14,7 @@ export const FIRST_DEGREE_GRADES = [
   { value: "Third", label: "Third" },
   { value: "GPA", label: "GPA (score and scale)" },
   { value: "International", label: "Other international grade" },
+  { value: "NotStated", label: "Not stated" },
 ] as const;
 
 export const MASTERS_GRADES = [

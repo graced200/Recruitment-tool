@@ -1,15 +1,14 @@
 import { db } from "../src/lib/db";
-import { seedDemoCandidates, seedGraduateConsultantRole, seedStaff } from "../src/lib/seedData";
+import { seedDemoPipeline } from "../src/lib/seedData";
 
 async function main() {
   if ((await db.role.count()) > 0) {
     console.log("Database already has data; run `npm run db:reset` to start again.");
     return;
   }
-  const role = await seedGraduateConsultantRole();
-  await seedStaff(role.id);
-  const r = await seedDemoCandidates();
-  for (const [k, v] of Object.entries(r)) console.log(`${k}: ${v.ok ? v.outcome : JSON.stringify(v.errors)}`);
+  await seedDemoPipeline();
+  const byStage = await db.candidate.groupBy({ by: ["stage", "prescreenState"], _count: true });
+  for (const r of byStage) console.log(`${r.stage} / ${r.prescreenState}: ${r._count}`);
 }
 
 main().finally(() => db.$disconnect());

@@ -43,6 +43,7 @@ export function buildApplicationSchema(questions: WrittenQuestion[]) {
       rightToWork: yesNo,
       needsSponsorship: yesNo.optional(),
       startMonth: month,
+      graduationMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/,"Enter your graduation date (or expected date)"),
 
       fdUniversity: req("University"),
       fdCountry: req("Country"),
@@ -63,6 +64,7 @@ export function buildApplicationSchema(questions: WrittenQuestion[]) {
       answers,
       adjustments: z.string().trim().max(2000).optional(),
       eo: eo.optional(),
+      eoConsent: z.boolean().optional(),
 
       declAccurate: z.literal(true, { message: "Please confirm the information is accurate" }),
       declPrivacy: z.literal(true, { message: "Please agree to the data processing terms" }),
@@ -104,7 +106,7 @@ export function formDataToObject(fd: FormData, questions: WrittenQuestion[]): Re
   const obj: Record<string, unknown> = {};
   for (const k of [
     "firstName", "lastName", "email", "phone", "linkedIn", "source", "sourceOther",
-    "rightToWork", "needsSponsorship", "startMonth",
+    "rightToWork", "needsSponsorship", "startMonth", "graduationMonth",
     "fdUniversity", "fdCountry", "fdSubject", "fdGrade", "fdGpaScore", "fdGpaScale", "fdInternationalGrade", "fdStatus",
     "hasMasters", "mUniversity", "mSubject", "mGrade", "mPredicted", "mInternationalGrade", "adjustments",
   ]) obj[k] = s(k);
@@ -112,5 +114,6 @@ export function formDataToObject(fd: FormData, questions: WrittenQuestion[]): Re
   obj.eo = Object.fromEntries(EO_QUESTIONS.map((q) => [q.id, s(`eo_${q.id}`) ?? ""]));
   obj.declAccurate = fd.get("declAccurate") === "on";
   obj.declPrivacy = fd.get("declPrivacy") === "on";
+  obj.eoConsent = fd.get("eoConsent") === "on";
   return obj;
 }

@@ -1,22 +1,43 @@
 # STL recruitment tool
 
-STL Partners' in-house recruitment tool for the Graduate Consultant role, built from
-*Recruitment tool – build specification* (11 Nov 2026). Spec clarifications are in
+STL Partners' in-house recruitment tool, from application to offer. Built from the
+*Recruitment tool – build specification* and reworked to the *cohesion brief* (one shared
+experience). Where they differ, the brief wins. Decisions on top of both are in
 [DECISIONS.md](DECISIONS.md).
 
-## Status: Phases 1 and 2
+## What's built
 
-**Phase 1**: role and cycle setup, the application form, the confirmation email, the pre-screen,
-and Kat's review queue (pre-screen checks with reasons, overrides, manual checks, scheduled
-rejection emails that can be cancelled within 24 hours, and an audit history).
+**One shared experience.** Every signed-in user gets the same layout and navigation:
+**Jobs | Settings | Reports | HR information**. Permissions only hide what a person has no
+right to see (Reports and HR information are for Kat and hiring managers).
 
-**Phase 2**: staff sign-in (mock until Microsoft 365 is approved), access rules, CV redaction,
-CV screening and scoring, and CV screening rejections with the 24-hour delay. Also from the
-updated spec: Kat can create her own email templates, with placeholders for round, date and
-time, booking link, format and interviewers; and the Round 1 invite asks about adjustments.
+- **Jobs:** a tile per Open, Interviewing or Closed job. Inside a job, the stage tabs come from the
+  job's own configurable pipeline (Graduate Consultant: All › Pre-screening › CV screening ›
+  Round 1 › Round 2 › Offer).
+  - **All / Pre-screening:** candidate rows for Kat and the hiring manager, headline counts for
+    everyone else. Pre-screening has four views: Pending auto-rejection (Kat's daily batch
+    confirmation), Held for review, Awaiting manual check (a required step), Passed.
+  - **CV screening, Round 1, Round 2:** candidate list, scoring section (descriptors, guidance
+    bands, Reject / Recommend / Strong recommend, comments, conflict-of-interest flag), and a
+    rankings view. Names are hidden up to and including CV screening, except from Kat and the
+    hiring manager. Kat or the hiring manager clicks Progress or Reject; rejection emails go at
+    once. "Release scores now" per round.
+  - **Offer:** a simple list (offer declined, or exported and moved to SafeHR).
+- **Settings:** personal notification settings.
+- **Reports:** pipeline per job (reached, pass rates, time per stage); equal opportunities section
+  for Kat only, with small numbers suppressed.
+- **HR information:** jobs (status, closing date, latest graduation date, hiring manager, stages,
+  eligibility settings, criteria, email templates), people (screening permission, invites, access),
+  the privacy notice text, the audit log (Kat), the mock outbox (Kat), and the full candidate
+  record (export, legal hold, correction, deletion).
+- **Data protection:** 6-month automatic deletion (anonymisation) with legal hold, subject access
+  export, correction and erasure, separate equal opportunities storage with explicit consent.
+- **Reminders:** one daily email per scorer listing every candidate they still need to score.
 
-Not yet built: Round 1 scheduling, adjustments replies and recording Round 2 dates (phase 3), interview scoring and
-ranked lists (phase 4), and the live Microsoft 365 connection, data retention and launch (phase 5).
+**Not built yet (phase 3):** Round 1 self-booking (private link, Outlook free/busy, Teams invite,
+reminder, "Withdrawn – no response"), and filing candidate replies to careers@ (including
+adjustments). Until then, progressing someone to Round 1 doesn't send the Round 1 invite, because
+it needs the booking link. **Phase 5:** Microsoft 365 sign-in and mail, UK hosting, backups.
 
 ## Running it
 
@@ -27,66 +48,44 @@ npm install
 copy .env.example .env      # then set FILE_ENCRYPTION_KEY and SESSION_SECRET
 npm run db:reset            # creates the database and seeds the demo data
 npm run dev                 # http://localhost:3000
-npm run worker              # sends scheduled emails when due (separate terminal)
-npm test                    # unit tests and the phase 1–2 scenarios
+npm run worker              # scheduled emails, reminders and retention (separate terminal)
+npm test
 ```
 
+- Staff sign-in: http://localhost:3000/signin (development: pick a made-up person)
 - Application form: http://localhost:3000/apply/graduate-consultant-2027
-- Staff sign-in: http://localhost:3000/signin (development: pick a made-up user)
-- Kat's review queue: http://localhost:3000/admin
-- A screener's list: http://localhost:3000/screen
-- Emails the tool "sent": http://localhost:3000/admin/outbox (mock; nothing leaves the computer)
 
-## Phase 1 test plan
+The demo data has someone for each acceptance check in the brief: **Kat** (HR admin),
+**Hana** (hiring manager, Graduate Consultant), **Sam** (screener), **Alex** (Round 1
+interviewer), **Nico** (no assignments), plus **Jo** (interviewer on one job, hiring manager on
+another) and **Dana** (director).
 
-| # | Scenario | Result |
-|---|---|---|
-| 1 | Demo "pass" candidate (2:1 Leicester, top-tier masters at LSE) | Pass (automated test) |
-| 2 | Demo "auto-reject" candidate (2:2, start Sep 2027) | Pass (automated test) |
-| 3 | Demo "review" candidate (French grade 15.2/20) | Pass (automated test) |
-| 4 | No right to work in the UK | Pass (automated test) |
-| 5 | GPA 3.5 out of 5.0 | Pass (automated test) |
-| 6 | Written answer outside its word limit, or blank | Pass (automated test, and checked in the browser) |
-| 7 | Kat cancels a scheduled rejection within 24 hours | Pass (automated test, and checked in the browser) |
+## Acceptance checks (from the brief)
 
-## Phase 2 test plan
+All automated in `tests/acceptance.test.ts`, and checked by hand in the browser for each person:
 
-| # | Scenario | Result |
-|---|---|---|
-| 8 | Screener opens an assigned candidate | Pass (automated test, and checked in the browser) |
-| 9 | Screener opens an unassigned candidate, or another role | Pass (automated test, and checked in the browser) |
-| 10 | Screener submits a CV score | Pass (automated test, and checked in the browser) |
-
-#17 (blind scoring) is also covered by an automated test of the access rule; its full check comes with interview scoring in phase 4.
+| Person | Top tabs | All / Pre-screening | Names or IDs | Can open and score | Scores and rankings |
+|---|---|---|---|---|---|
+| Kat | All four | Every candidate | Names | Everything | Everything |
+| Hiring manager | All four (HR information scoped, no audit log or EO) | Every candidate | Names | Everything for their job | Everything |
+| Screener | Jobs, Settings | Counts only | IDs to CV screening | Their own released CV candidates | CV ranking live; rounds after all in |
+| Round 1 interviewer | Jobs, Settings | Counts only | IDs to CV screening, names from Round 1 | Their Round 1 candidates | Other scores for a candidate once theirs is in |
+| No assignments | Jobs, Settings | Counts only | IDs to CV screening, names from Round 1 | Nothing | CV ranking live; progress count until all in |
 
 ## Placeholders to replace before launch
 
-- **CV screening criteria**: the four CV skills and the descriptors for every score should come
-  from the scoring framework workbook (`src/lib/criteria.ts`). The structure (4 × 1–3, writing
-  and fit 1–4, total 20) follows the spec; the wording is a placeholder.
-
-- **University list**: the 28 UK universities and QS top 50 should come from the scoring
-  framework workbook. The current list is public Russell Group data, a best guess at the
-  four other UK top-20 universities, and a partial, unverified QS list (`src/lib/universities.ts`).
-- **Equal opportunities questions**: should be Kat's current set (`src/lib/formOptions.ts`).
-- **Pre-screen rejection wording**: should be the demo's wording, signed from STL Partners
-  (`src/lib/mail/templates.ts`).
-- **Careers email address**: `careers@stlpartners.com` is assumed (`CAREERS_FROM_ADDRESS`).
-- **Candidate privacy notice**: the form links to it but it doesn't exist yet.
+- **Round 1 and Round 2 criteria:** names and descriptors are placeholders until the scoring
+  framework workbook arrives (the CV screening criteria are from STL's document).
+- **University list:** from the workbook; currently public Russell Group data plus a partial QS list.
+- **Equal opportunities questions:** Kat's final list.
+- **Privacy notice:** placeholder text, editable in HR information › Privacy notice.
+- **Pre-screen rejection wording.**
 
 ## Technical notes
 
-- Next.js + TypeScript + Prisma. SQLite locally; the target is PostgreSQL on Azure UK South
-  (change the provider in `prisma/schema.prisma`).
-- The pre-screen (`src/lib/prescreen.ts`) is a pure function of the answers and cycle
-  settings. Every threshold is a setting (`src/lib/settings.ts`).
-- All times are Europe/London (`src/lib/dates.ts`).
-- The email log is also the queue; `scripts/worker.ts` sends anything due.
-- Equal opportunities answers are stored in their own table, linked only by a random reference.
-- CVs are stored encrypted (AES-256-GCM).
-- Access rules are in one file (`src/lib/access.ts`). Sign-in is a signed, httpOnly session
-  cookie; development sign-in (`AUTH_MODE=mock`) is refused when `APP_ENV=live`.
-- CV redaction extracts the CV's text and redacts it into a plain-text copy, which Kat checks
-  and can edit before releasing it to the screener. A text copy can't leak anything hidden
-  under a black box, but it loses the CV's layout. Scanned PDFs and old .doc files can't be
-  read automatically, so Kat pastes their text in by hand.
+- Next.js + TypeScript + Prisma. SQLite locally; the target is PostgreSQL hosted in the UK.
+- Permissions are in one file, `src/lib/access.ts`. Stage moves are in `src/lib/pipeline.ts`;
+  scoring, conflicts, release and rankings in `src/lib/screening.ts`; retention, legal hold and
+  erasure in `src/lib/retention.ts`.
+- The pre-screen (`src/lib/prescreen.ts`) is a pure function of the answers and job settings.
+- All times are Europe/London. CVs are stored encrypted (AES-256-GCM).

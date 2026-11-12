@@ -4,29 +4,22 @@ import { audit } from "./audit";
 import { runPrescreen, type Outcome, type PrescreenInput, type FirstDegreeGrade, type MastersGrade } from "./prescreen";
 import { buildApplicationSchema, type ApplicationData } from "./validation";
 import { getRoleWithCurrentCycle, isFormOpen } from "./roles";
-import { cancelPending, scheduleEmail, sendNow } from "./mail/queue";
+import { sendNow } from "./mail/queue";
 import { CV_MAX_BYTES } from "./formOptions";
-import { parseSettings } from "./settings";
 import { prepareRedaction } from "./screening";
 import { detectCvType, MIME, storeEncrypted } from "./storage";
+import { parseStages } from "./stages";
 
-export const STATUS = {
-  applied: "Applied",
-  held: "Held for review",
-  passed: "Pre-screen passed",
-  rejected: "Rejected",
-} as const;
-
-export function statusForOutcome(o: Outcome): { status: string; rejectedStage: string | null } {
-  if (o === "pass") return { status: STATUS.passed, rejectedStage: null };
-  if (o === "review") return { status: STATUS.held, rejectedStage: null };
-  return { status: STATUS.rejected, rejectedStage: "Pre-screen" };
+/** Where the automatic pre-screen puts a new application. Nobody is rejected without a person confirming it. */
+export function prescreenStateFor(o: Outcome): string {
+  return o === "pass" ? "awaiting_manual" : o === "review" ? "held" : "pending_auto_reject";
 }
 
 export function toPrescreenInput(d: ApplicationData, questionIds: string[]): PrescreenInput {
   return {
     rightToWork: d.rightToWork === "yes",
     startMonth: d.startMonth,
+    graduationMonth: d.graduationMonth,
     firstDegree: {
       university: d.fdUniversity,
       grade: d.fdGrade as FirstDegreeGrade,
@@ -48,23 +41,15 @@ export type SubmitResult =
   | { ok: true; candidateId: string; outcome: Outcome }
   | { ok: false; errors: Record<string, string> };
 
-export async function submitApplication(
-  slug: string,
-  raw: unknown,
-  cv: CvUpload | null,
-  now = new Date(),
-): Promise<SubmitResult> {
+export async function submitApplication(slug: string, raw: unknown, cv: CvUpload | null, now = new Date()): Promise<SubmitResult> {
   const ctx = await getRoleWithCurrentCycle(slug);
-  if (!ctx) return { ok: false, errors: { form: "This role isn't open for applications" } };
-  if (!isFormOpen(ctx, now)) return { ok: false, errors: { form: "Applications for this role have closed" } };
+  if (!ctx) return { ok: false, errors: { form: "This job isn't open for applications" } };
+  if (!isFormOpen(ctx, now)) return { ok: false, errors: { form: "Applications for this job have closed" } };
 
   const parsed = buildApplicationSchema(ctx.questions).safeParse(raw);
   const errors: Record<string, string> = {};
   if (!parsed.success) {
-    for (const issue of parsed.error.issues) {
-      const k = issue.path.join(".");
-      errors[k] ??= issue.message;
-    }
+    for (const issue of parsed.error.issues) errors[issue.path.join(".")] ??= issue.message;
   }
 
   let cvType: ReturnType<typeof detectCvType> = null;
@@ -78,12 +63,13 @@ export async function submitApplication(
   const pre = runPrescreen(toPrescreenInput(d, ctx.questions.map((q) => q.id)), {
     settings: ctx.settings,
     closeDate: ctx.cycle.closeDate,
+    latestGraduationDate: ctx.cycle.latestGraduationDate,
     universities: ctx.universities,
   });
-  const { status, rejectedStage } = statusForOutcome(pre.outcome);
 
-  // Equal opportunities answers go to their own table, linked only by a random ref.
-  const eoAnswers = Object.fromEntries(Object.entries(d.eo ?? {}).filter(([, v]) => v));
+  // Equal opportunities answers are kept only with explicit consent, in their own table,
+  // linked only by a random ref.
+  const eoAnswers = d.eoConsent ? Object.fromEntries(Object.entries(d.eo ?? {}).filter(([, v]) => v)) : {};
   let eoRef: string | null = null;
   if (Object.keys(eoAnswers).length > 0) {
     eoRef = randomBytes(16).toString("hex");
@@ -91,7 +77,6 @@ export async function submitApplication(
   }
 
   const storageKey = await storeEncrypted(cv!.data);
-
   const application = {
     firstDegree: {
       university: d.fdUniversity, country: d.fdCountry, subject: d.fdSubject, grade: d.fdGrade,
@@ -101,49 +86,49 @@ export async function submitApplication(
       ? { university: d.mUniversity, subject: d.mSubject, grade: d.mGrade, status: d.mPredicted, internationalGrade: d.mInternationalGrade }
       : null,
     answers: d.answers,
-    declarations: { accurate: true, privacy: true, at: now.toISOString() },
+    declarations: { accurate: true, privacy: true, eoConsent: !!d.eoConsent, at: now.toISOString() },
   };
+  const prescreenStage = parseStages(ctx.role.stagesJson).find((s) => s.kind === "prescreen")!.key;
 
-  const candidate = await db.candidate.create({
-    data: {
-      roleId: ctx.role.id,
-      cycleId: ctx.cycle.id,
-      status,
-      rejectedStage,
-      firstName: d.firstName,
-      lastName: d.lastName,
-      email: d.email,
-      phone: d.phone,
-      linkedIn: d.linkedIn || null,
-      source: d.source,
-      sourceOther: d.sourceOther || null,
-      rightToWork: d.rightToWork === "yes",
-      needsSponsorship: d.rightToWork === "yes" ? d.needsSponsorship === "yes" : null,
-      startMonth: d.startMonth,
-      applicationJson: JSON.stringify(application),
-      adjustments: d.adjustments || null,
-      eoRef,
-      prescreenOutcome: pre.outcome,
-      prescreenChecks: JSON.stringify(pre.checks),
-      submittedAt: now,
-      documents: {
-        create: {
-          kind: "cv_original",
-          fileName: cv!.fileName,
-          mimeType: MIME[cvType!],
-          sizeBytes: cv!.data.length,
-          storageKey,
+  const candidate = await db.$transaction(async (tx) => {
+    const last = await tx.candidate.findFirst({ where: { roleId: ctx.role.id }, orderBy: { number: "desc" }, select: { number: true } });
+    return tx.candidate.create({
+      data: {
+        roleId: ctx.role.id,
+        cycleId: ctx.cycle.id,
+        number: (last?.number ?? 0) + 1,
+        stage: prescreenStage,
+        outcome: "active",
+        stageEnteredAt: now,
+        prescreenState: prescreenStateFor(pre.outcome),
+        prescreenOutcome: pre.outcome,
+        prescreenChecks: JSON.stringify(pre.checks),
+        firstName: d.firstName,
+        lastName: d.lastName,
+        email: d.email,
+        phone: d.phone,
+        linkedIn: d.linkedIn || null,
+        source: d.source,
+        sourceOther: d.sourceOther || null,
+        rightToWork: d.rightToWork === "yes",
+        needsSponsorship: d.rightToWork === "yes" ? d.needsSponsorship === "yes" : null,
+        startMonth: d.startMonth,
+        graduationMonth: d.graduationMonth,
+        applicationJson: JSON.stringify(application),
+        adjustments: d.adjustments || null,
+        eoRef,
+        submittedAt: now,
+        history: { create: { stage: prescreenStage, enteredAt: now } },
+        documents: {
+          create: { kind: "cv_original", fileName: cv!.fileName, mimeType: MIME[cvType!], sizeBytes: cv!.data.length, storageKey },
         },
       },
-    },
+    });
   });
 
-  await audit("create", { candidateId: candidate.id, actor: "Candidate", detail: `Applied; pre-screen ${pre.outcome}` });
+  await audit("create", { candidateId: candidate.id, roleId: ctx.role.id, actor: "Candidate", detail: `Applied; automatic pre-screen: ${pre.outcome}` });
   await sendNow({ candidateId: candidate.id, template: "confirmation" });
-  if (pre.outcome === "reject") {
-    await schedulePrescreenRejection(candidate.id, ctx.settings.rejectionEmailDelayHours, now);
-  }
-  // Redact on upload. If the text can't be read, Kat prepares the redacted copy by hand.
+  // Redact on upload. If the text can't be read, Kat or the hiring manager prepares the redacted copy by hand.
   try {
     await prepareRedaction(candidate.id);
   } catch (e) {
@@ -152,44 +137,9 @@ export async function submitApplication(
   return { ok: true, candidateId: candidate.id, outcome: pre.outcome };
 }
 
-async function schedulePrescreenRejection(candidateId: string, delayHours: number, from: Date) {
-  return scheduleEmail({
-    candidateId,
-    template: "prescreenRejection",
-    sendAfter: new Date(from.getTime() + delayHours * 3600_000),
-  });
-}
-
-/** Kat overrides the pre-screen outcome. Logged; rejection emails follow the outcome. */
-export async function overridePrescreen(candidateId: string, outcome: Outcome, reason: string, actor: string, now = new Date()) {
-  const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { cycle: true } });
-  const before = c.overrideOutcome ?? c.prescreenOutcome;
-  if (!reason.trim()) throw new Error("Give a reason for the override");
-
-  const { status, rejectedStage } = statusForOutcome(outcome);
-  await db.candidate.update({
-    where: { id: candidateId },
-    data: { overrideOutcome: outcome, overrideReason: reason, overrideBy: actor, overrideAt: now, status, rejectedStage },
-  });
-  await audit("override", { candidateId, actor, detail: `Pre-screen ${before} → ${outcome}: ${reason}` });
-
-  if (outcome === "reject" && before !== "reject") {
-    await schedulePrescreenRejection(candidateId, parseSettings(c.cycle.settingsJson).rejectionEmailDelayHours, now);
-  } else if (outcome !== "reject" && before === "reject") {
-    await cancelPending(candidateId, "prescreenRejection", actor);
-  }
-}
-
 export const MANUAL_CHECKS = [
-  { key: "cvLength", label: "CV length: 2 pages max" },
-  { key: "companyName", label: "No wrong company name in the application" },
+  { key: "cvLength", label: "CV no more than 2 pages (1 preferred)" },
+  { key: "companyName", label: "No wrong company name" },
   { key: "english", label: "Level of English" },
+  { key: "matchesCv", label: "Form answers match the CV (e.g. degree grade, university)" },
 ] as const;
-
-export async function setManualCheck(candidateId: string, key: string, value: "ok" | "issue" | null, actor: string) {
-  if (!MANUAL_CHECKS.some((m) => m.key === key)) throw new Error("Unknown check");
-  const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId } });
-  const checks = { ...JSON.parse(c.manualChecksJson), [key]: value };
-  await db.candidate.update({ where: { id: candidateId }, data: { manualChecksJson: JSON.stringify(checks) } });
-  await audit("manual_check", { candidateId, actor, detail: `${key}: ${value ?? "cleared"}` });
-}

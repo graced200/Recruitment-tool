@@ -8,7 +8,7 @@ import {
   CV_ACCEPT, CV_MAX_BYTES, EO_QUESTIONS, FIRST_DEGREE_GRADES, MASTERS_GRADES, SOURCE_OPTIONS,
 } from "@/lib/formOptions";
 
-type Props = { slug: string; questions: WrittenQuestion[]; universities: string[] };
+type Props = { slug: string; questions: WrittenQuestion[]; universities: string[]; privacyNotice: string; eoStatement: string };
 
 function nextMonths(n: number): { value: string; label: string }[] {
   const now = new Date();
@@ -21,7 +21,7 @@ function nextMonths(n: number): { value: string; label: string }[] {
   });
 }
 
-export default function ApplicationForm({ slug, questions, universities }: Props) {
+export default function ApplicationForm({ slug, questions, universities, privacyNotice, eoStatement }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
   const [v, setV] = useState<Record<string, string>>({});
@@ -91,6 +91,9 @@ export default function ApplicationForm({ slug, questions, universities }: Props
             <option value="">Choose a month…</option>
             {nextMonths(24).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
+        </F>
+        <F e={errors} k="graduationMonth" label="When did you graduate, or when do you expect to? (first degree, or masters if later)">
+          <input id="graduationMonth" name="graduationMonth" type="month" value={v.graduationMonth ?? ""} onChange={set("graduationMonth")} style={{ maxWidth: 220 }} />
         </F>
       </section>
 
@@ -193,11 +196,15 @@ export default function ApplicationForm({ slug, questions, universities }: Props
 
       <section className="card">
         <h2>Equal opportunities <span className="opt" style={{ fontSize: 15 }}>(optional)</span></h2>
-        <p className="small muted">
-          These questions are optional. Your answers are stored separately from your application and are never seen by
-          anyone assessing it.
-        </p>
-        <div className="grid2">
+        <p className="small muted" style={{ whiteSpace: "pre-wrap" }}>{eoStatement}</p>
+        <div className={`field check`}>
+          <label>
+            <input type="checkbox" name="eoConsent" checked={v.eoConsent === "on"} onChange={(e) => setV((s) => ({ ...s, eoConsent: e.target.checked ? "on" : "" }))} />{" "}
+            I consent to STL Partners using my answers below for equal opportunities monitoring only.
+          </label>
+          <div className="small muted">Without this consent, any answers below are not saved.</div>
+        </div>
+        <div className="grid2" style={v.eoConsent === "on" ? undefined : { opacity: 0.5 }}>
           {EO_QUESTIONS.map((q) => (
             <F e={errors} key={q.id} k={`eo.${q.id}`} label={q.label} optional>
               <select id={`eo.${q.id}`} name={`eo_${q.id}`} value={v[`eo_${q.id}`] ?? ""} onChange={set(`eo_${q.id}`)}>
@@ -210,15 +217,15 @@ export default function ApplicationForm({ slug, questions, universities }: Props
       </section>
 
       <section className="card">
-        <h2>Declarations</h2>
+        <h2>Privacy notice and declarations</h2>
+        <div className="mail small" style={{ whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto", background: "var(--bg)", padding: 12, borderRadius: 6, marginBottom: 12 }}>{privacyNotice}</div>
         <div className={`field check${errors.declAccurate ? " has-err" : ""}`} data-err={errors.declAccurate ? "1" : undefined}>
           <label><input type="checkbox" name="declAccurate" /> The information I have given is accurate and complete.</label>
           {err("declAccurate")}
         </div>
         <div className={`field check${errors.declPrivacy ? " has-err" : ""}`} data-err={errors.declPrivacy ? "1" : undefined}>
           <label>
-            <input type="checkbox" name="declPrivacy" /> I agree to STL Partners processing my data as set out in the{" "}
-            <a href="#" onClick={(e) => e.preventDefault()} title="Privacy notice still to be written">candidate privacy notice</a>.
+            <input type="checkbox" name="declPrivacy" /> I have read the candidate privacy notice above and agree to STL Partners processing my application data as it describes.
           </label>
           {err("declPrivacy")}
         </div>

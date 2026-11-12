@@ -1,34 +1,43 @@
-// Kat invites staff into the tool and decides who owns which role.
+// Kat invites staff into the tool and chooses who may screen CVs.
 import { db } from "./db";
 import { audit } from "./audit";
+import { canSeeHrInformation, type Viewer } from "./access";
 
-export async function inviteUser(input: { name: string; email: string }, actor: string) {
+const actorOf = (v: Viewer) => `${v.name} <${v.email}>`;
+
+export async function inviteUser(v: Viewer, input: { name: string; email: string }) {
+  if (!v.isAdmin) throw new Error("Only Kat can invite people");
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
   if (!name) throw new Error("Enter a name");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid email address");
   if (await db.user.findUnique({ where: { email } })) throw new Error("That person has already been invited");
   const u = await db.user.create({ data: { name, email } });
-  await audit("invite_user", { actor, detail: `${name} <${email}>` });
+  await audit("invite_user", { actor: actorOf(v), detail: `${name} <${email}>` });
   return u;
 }
 
-export async function setActive(userId: string, active: boolean, actor: string) {
+export async function setActive(v: Viewer, userId: string, active: boolean) {
+  if (!v.isAdmin) throw new Error("Only Kat can remove access");
+  if (userId === v.id) throw new Error("You can't remove your own access");
   const u = await db.user.update({ where: { id: userId }, data: { active } });
-  await audit(active ? "restore_user" : "remove_user", { actor, detail: u.email });
+  await audit(active ? "restore_user" : "remove_user", { actor: actorOf(v), detail: u.email });
 }
 
-export async function setAdmin(userId: string, isAdmin: boolean, actor: string) {
-  if (!isAdmin && (await db.user.count({ where: { isAdmin: true, active: true } })) <= 1) {
-    throw new Error("There must always be at least one admin");
-  }
-  const u = await db.user.update({ where: { id: userId }, data: { isAdmin } });
-  await audit(isAdmin ? "grant_admin" : "revoke_admin", { actor, detail: u.email });
+/** Permission to screen CVs. Kat and hiring managers can grant it. */
+export async function setCanScreen(v: Viewer, userId: string, canScreen: boolean) {
+  if (!canSeeHrInformation(v)) throw new Error("Only Kat or a hiring manager can change screening permission");
+  const u = await db.user.update({ where: { id: userId }, data: { canScreen } });
+  await audit(canScreen ? "grant_screening" : "revoke_screening", { actor: actorOf(v), detail: u.email });
 }
 
-export async function setRoleOwner(roleId: string, userId: string, owner: boolean, actor: string) {
-  const [u, r] = await Promise.all([db.user.findUniqueOrThrow({ where: { id: userId } }), db.role.findUniqueOrThrow({ where: { id: roleId } })]);
-  if (owner) await db.roleOwner.upsert({ where: { roleId_userId: { roleId, userId } }, create: { roleId, userId }, update: {} });
-  else await db.roleOwner.deleteMany({ where: { roleId, userId } });
-  await audit(owner ? "add_role_owner" : "remove_role_owner", { actor, detail: `${u.email} for ${r.title}` });
+/** Personal settings (the Settings tab). */
+export type PersonalSettings = { notifyOnAssignment: boolean };
+
+export function parsePersonalSettings(json: string): PersonalSettings {
+  return { notifyOnAssignment: true, ...(JSON.parse(json || "{}") as Partial<PersonalSettings>) };
+}
+
+export async function savePersonalSettings(userId: string, s: PersonalSettings) {
+  await db.user.update({ where: { id: userId }, data: { settingsJson: JSON.stringify(s) } });
 }

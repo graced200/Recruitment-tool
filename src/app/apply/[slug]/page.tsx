@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getRoleWithCurrentCycle, isFormOpen } from "@/lib/roles";
 import { formatUkDateTime } from "@/lib/dates";
 import ApplicationForm from "./ApplicationForm";
+import { getContent } from "@/lib/content";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,8 @@ export default async function ApplyPage({ params }: { params: Promise<{ slug: st
             slug={slug}
             questions={ctx.questions}
             universities={ctx.universities.map((u) => u.name)}
+            privacyNotice={await getContent("privacyNotice")}
+            eoStatement={await getContent("eoStatement")}
           />
         ) : (
           <div className="card">

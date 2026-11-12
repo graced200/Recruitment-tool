@@ -1,35 +1,47 @@
-// Seed data for development and tests: the Graduate Consultant 2027 role, its cycle
-// settings, and three made-up demo candidates. No real candidate data, ever.
+// Seed data for development and tests. Everyone and everything here is made up:
+// no real candidate data, ever.
 import { db } from "./db";
 import { DEFAULT_CYCLE_SETTINGS, DEFAULT_QUESTIONS } from "./settings";
 import { DEFAULT_TEMPLATES } from "./mail/templates";
 import { SEED_UNIVERSITIES } from "./universities";
 import { submitApplication } from "./applications";
+import { GRADUATE_CONSULTANT_STAGES, type Stage } from "./stages";
+import { loadViewer } from "./auth/current";
+import { manualCheck, progressCandidate, confirmAutoRejections, recordRound2 } from "./pipeline";
+import { assignSlot, releaseToScreener, saveScore } from "./screening";
+import { DEFAULT_CRITERIA } from "./criteria";
 
 export const GC_SLUG = "graduate-consultant-2027";
 
-export async function seedGraduateConsultantRole() {
-  const role = await db.role.create({
+export async function seedGraduateConsultantRole(opts: { hiringManagerId?: string } = {}) {
+  return seedJob({
+    slug: GC_SLUG, title: "Graduate Consultant", location: "London (Highbury & Islington)",
+    salaryText: "£40,000 + performance bonus", stages: GRADUATE_CONSULTANT_STAGES,
+    kickOffDate: "2027-01-11", closeDate: "2027-02-01", latestGraduationDate: "2027-09-30", hiringManagerId: opts.hiringManagerId,
+  });
+}
+
+export async function seedJob(j: {
+  slug: string; title: string; location: string; salaryText: string; stages: Stage[]; status?: string;
+  kickOffDate: string; closeDate: string; latestGraduationDate?: string; hiringManagerId?: string;
+}) {
+  return db.role.create({
     data: {
-      slug: GC_SLUG,
-      title: "Graduate Consultant",
-      location: "London (Highbury & Islington)",
-      salaryText: "£40,000 + performance bonus",
+      slug: j.slug, title: j.title, location: j.location, salaryText: j.salaryText, status: j.status ?? "Open",
+      stagesJson: JSON.stringify(j.stages),
       questionsJson: JSON.stringify(DEFAULT_QUESTIONS),
       templatesJson: JSON.stringify(DEFAULT_TEMPLATES),
+      hiringManagerId: j.hiringManagerId ?? null,
+      cycles: {
+        create: {
+          kickOffDate: j.kickOffDate, closeDate: j.closeDate, latestGraduationDate: j.latestGraduationDate ?? null,
+          settingsJson: JSON.stringify(DEFAULT_CYCLE_SETTINGS),
+          universitiesJson: JSON.stringify(SEED_UNIVERSITIES),
+          rankingEditions: "Complete University Guide 2027; QS World University Rankings 2027 (partial, unverified)",
+        },
+      },
     },
   });
-  await db.cycle.create({
-    data: {
-      roleId: role.id,
-      kickOffDate: "2027-01-11",
-      closeDate: "2027-02-01",
-      settingsJson: JSON.stringify(DEFAULT_CYCLE_SETTINGS),
-      universitiesJson: JSON.stringify(SEED_UNIVERSITIES),
-      rankingEditions: "Complete University Guide 2027; QS World University Rankings 2027 (partial, unverified)",
-    },
-  });
-  return role;
 }
 
 /** Made-up text of a given length, for demo written answers. */
@@ -89,22 +101,22 @@ export function demoCv(app: Record<string, unknown>): Buffer {
 /** Kept for tests that only need some valid PDF. */
 export const demoPdf = (name: string) => textPdf([`Demo CV for ${name}`]);
 
-// Made-up staff for development. Real staff are invited by Kat and sign in with Microsoft 365.
+// Made-up staff covering the brief's five acceptance checks.
 export const DEMO_STAFF = [
-  { key: "kat", name: "Kat (Head of HR)", email: "kat@stlpartners.test", isAdmin: true },
-  { key: "owner", name: "Hiring Manager", email: "hiring.manager@stlpartners.test", isAdmin: false },
-  { key: "screener", name: "Sam Screener", email: "sam.screener@stlpartners.test", isAdmin: false },
-  { key: "consultant1", name: "Alex Consultant", email: "alex.consultant@stlpartners.test", isAdmin: false },
-  { key: "consultant2", name: "Jo Consultant", email: "jo.consultant@stlpartners.test", isAdmin: false },
-  { key: "director", name: "Dana Director", email: "dana.director@stlpartners.test", isAdmin: false },
+  { key: "kat", name: "Kat (Head of HR)", email: "kat@stlpartners.test", isAdmin: true, canScreen: true },
+  { key: "hm", name: "Hana Hiring-Manager", email: "hana@stlpartners.test", isAdmin: false, canScreen: true },
+  { key: "screener", name: "Sam Screener", email: "sam@stlpartners.test", isAdmin: false, canScreen: true },
+  { key: "interviewer", name: "Alex Interviewer", email: "alex@stlpartners.test", isAdmin: false, canScreen: false },
+  { key: "interviewer2", name: "Jo Interviewer", email: "jo@stlpartners.test", isAdmin: false, canScreen: false },
+  { key: "director", name: "Dana Director", email: "dana@stlpartners.test", isAdmin: false, canScreen: false },
+  { key: "none", name: "Nico No-Assignments", email: "nico@stlpartners.test", isAdmin: false, canScreen: false },
 ] as const;
 
-export async function seedStaff(roleId: string) {
+export async function seedStaff() {
   const users: Record<string, { id: string }> = {};
   for (const s of DEMO_STAFF) {
-    users[s.key] = await db.user.create({ data: { name: s.name, email: s.email, isAdmin: s.isAdmin } });
+    users[s.key] = await db.user.create({ data: { name: s.name, email: s.email, isAdmin: s.isAdmin, canScreen: s.canScreen } });
   }
-  await db.roleOwner.create({ data: { roleId, userId: users.owner.id } });
   return users;
 }
 
@@ -119,6 +131,7 @@ export function demoApplication(overrides: Record<string, unknown> = {}): Record
     rightToWork: "yes",
     needsSponsorship: "no",
     startMonth: "2027-04",
+    graduationMonth: "2026-07",
     fdUniversity: "University of Bristol",
     fdCountry: "United Kingdom",
     fdSubject: "Economics",
@@ -127,6 +140,7 @@ export function demoApplication(overrides: Record<string, unknown> = {}): Record
     hasMasters: "no",
     answers: { q1: filler(220), q2: filler(260) },
     eo: {},
+    eoConsent: false,
     declAccurate: true,
     declPrivacy: true,
     ...overrides,
@@ -135,55 +149,93 @@ export function demoApplication(overrides: Record<string, unknown> = {}): Record
 
 export const DEMO_CANDIDATES = {
   pass: demoApplication({
-    firstName: "Amira",
-    lastName: "Shah",
-    email: "amira.shah@example.com",
-    fdUniversity: "University of Leicester",
-    fdSubject: "Mathematics",
-    fdGrade: "2:1",
-    fdStatus: "achieved",
-    hasMasters: "yes",
-    mUniversity: "London School of Economics and Political Science",
-    mSubject: "Management",
-    mGrade: "Merit",
-    mPredicted: "predicted",
-    startMonth: "2027-03",
-    eo: { gender: "Woman", disability: "No" },
+    firstName: "Amira", lastName: "Shah", email: "amira.shah@example.com",
+    fdUniversity: "University of Leicester", fdSubject: "Mathematics", fdGrade: "2:1", fdStatus: "achieved",
+    hasMasters: "yes", mUniversity: "London School of Economics and Political Science", mSubject: "Management", mGrade: "Merit", mPredicted: "predicted",
+    startMonth: "2027-03", eo: { gender: "Woman", disability: "No" }, eoConsent: true,
   }),
   reject: demoApplication({
-    firstName: "Tom",
-    lastName: "Reed",
-    email: "tom.reed@example.com",
-    fdUniversity: "University of Manchester",
-    fdSubject: "History",
-    fdGrade: "2:2",
-    fdStatus: "achieved",
-    startMonth: "2027-09",
+    firstName: "Tom", lastName: "Reed", email: "tom.reed@example.com",
+    fdUniversity: "University of Manchester", fdSubject: "History", fdGrade: "2:2", fdStatus: "achieved", startMonth: "2027-09",
   }),
   review: demoApplication({
-    firstName: "Camille",
-    lastName: "Durand",
-    email: "camille.durand@example.com",
-    fdUniversity: "Sciences Po",
-    fdCountry: "France",
-    fdSubject: "Political Science",
-    fdGrade: "International",
-    fdInternationalGrade: "15.2/20",
-    fdStatus: "achieved",
-    needsSponsorship: "yes",
-    startMonth: "2027-04",
+    firstName: "Camille", lastName: "Durand", email: "camille.durand@example.com",
+    fdUniversity: "Sciences Po", fdCountry: "France", fdSubject: "Political Science",
+    fdGrade: "International", fdInternationalGrade: "15.2/20", fdStatus: "achieved", needsSponsorship: "yes",
   }),
 };
 
 export async function seedDemoCandidates(now = new Date()) {
   const out: Record<string, Awaited<ReturnType<typeof submitApplication>>> = {};
   for (const [k, app] of Object.entries(DEMO_CANDIDATES)) {
-    out[k] = await submitApplication(
-      GC_SLUG,
-      app,
-      { fileName: `${app.firstName}-${app.lastName}-CV.pdf`, data: demoCv(app) },
-      now,
-    );
+    out[k] = await submitApplication(GC_SLUG, app, { fileName: `${app.firstName}-${app.lastName}-CV.pdf`, data: demoCv(app) }, now);
   }
   return out;
+}
+
+const MORE = [
+  ["Ben", "Okafor", "University of Warwick"], ["Chloe", "Martin", "University of Bath"], ["Dev", "Patel", "Durham University"],
+  ["Ella", "Novak", "University of Edinburgh"], ["Femi", "Adeyemi", "King's College London"], ["Grace", "Liu", "University of York"],
+  ["Harry", "Walsh", "University of Exeter"], ["Isla", "Khan", "University of Glasgow"], ["Jack", "Brennan", "University of Southampton"],
+] as const;
+
+const allItems = (slot: string, value: number) => DEFAULT_CRITERIA[slot].map((c) => ({ criterionId: c.id, value: Math.min(value, c.max) }));
+
+/** The full development dataset: two jobs, staff in every role, candidates at every stage. */
+export async function seedDemoPipeline() {
+  const users = await seedStaff();
+  const gc = await seedGraduateConsultantRole({ hiringManagerId: users.hm.id });
+  // A second job with its own pipeline, where Jo (an interviewer on Graduate Consultant) is the hiring manager.
+  await seedJob({
+    slug: "research-analyst-2027", title: "Research Analyst", location: "London", salaryText: "£38,000",
+    status: "Interviewing", kickOffDate: "2026-10-01", closeDate: "2026-11-01", hiringManagerId: users.interviewer2.id,
+    stages: [
+      { key: "all", name: "All", kind: "all" },
+      { key: "prescreen", name: "Pre-screening", kind: "prescreen" },
+      { key: "cv_screening", name: "CV screening", kind: "cv_screening" },
+      { key: "writing_test", name: "Writing test", kind: "custom" },
+      { key: "round1", name: "Interview", kind: "round1" },
+      { key: "offer", name: "Offer", kind: "offer" },
+    ],
+  });
+
+  const t0 = new Date(Date.now() - 12 * 24 * 3600_000); // applications arrived about two weeks ago
+  await seedDemoCandidates(t0);
+  const kat = (await loadViewer(users.kat.id))!;
+  const ids: string[] = [];
+  for (const [i, [first, last, uni]] of MORE.entries()) {
+    const r = await submitApplication(GC_SLUG, demoApplication({ firstName: first, lastName: last, email: `${first.toLowerCase()}.${last.toLowerCase()}@example.com`, fdUniversity: uni, phone: `07700 9002${i}0` }), { fileName: `${first}-CV.pdf`, data: demoCv(demoApplication({ firstName: first, lastName: last, email: `${first.toLowerCase()}@example.com`, fdUniversity: uni })) }, new Date(t0.getTime() + i * 3600_000));
+    if (r.ok) ids.push(r.candidateId);
+  }
+  const ok = { cvLength: "ok", companyName: "ok", english: "ok", matchesCv: "ok" } as const;
+  for (const id of ids) await manualCheck(kat, id, { checks: ok, decision: "pass", reason: "All checks fine" });
+
+  // CV screening: Sam screens four (two scored), Hana one, one unassigned.
+  const sam = (await loadViewer(users.screener.id))!;
+  for (const [i, id] of ids.entries()) {
+    if (i > 5) break;
+    if (i === 5) continue;
+    const screener = i === 4 ? users.hm.id : users.screener.id;
+    await assignSlot(kat, id, "cv_screening", [screener]);
+    await releaseToScreener(kat, id);
+  }
+  await saveScore(sam, ids[0], { items: allItems("cv_screening", 3), decision: "strong_recommend", overallComment: "Clear analytical evidence and a well-targeted answer.", submit: true });
+  await saveScore(sam, ids[1], { items: allItems("cv_screening", 2), decision: "recommend", overallComment: "Solid, but generic second answer.", submit: true });
+
+  // Round 1: two candidates progressed, Alex and Jo interviewing; Alex has scored one.
+  const alex = (await loadViewer(users.interviewer.id))!;
+  for (const id of [ids[6], ids[7], ids[8]]) {
+    await progressCandidate(kat, id);
+    await assignSlot(kat, id, "round1", [users.interviewer.id, users.interviewer2.id]);
+  }
+  await saveScore(alex, ids[6], { items: allItems("round1", 3), decision: "recommend", overallComment: "Structured approach; slow on the numbers.", submit: true });
+
+  // Round 2: one candidate, date recorded.
+  await progressCandidate(kat, ids[7]);
+  await assignSlot(kat, ids[7], "round2_presentation", [users.interviewer.id, users.hm.id]);
+  await assignSlot(kat, ids[7], "round2_director", [users.director.id]);
+  await recordRound2(kat, ids[7], new Date(Date.now() + 7 * 24 * 3600_000));
+
+  void confirmAutoRejections; // Tom Reed is left pending, for the daily confirmation demo.
+  return { users, gc };
 }

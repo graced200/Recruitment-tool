@@ -5,12 +5,13 @@ import type { CycleSettings } from "./settings";
 import { findUniversity, type University } from "./universities";
 import { formatMonth, latestStartMonth, monthIsAfter } from "./dates";
 
-export type FirstDegreeGrade = "First" | "2:1" | "2:2" | "Third" | "GPA" | "International";
+export type FirstDegreeGrade = "First" | "2:1" | "2:2" | "Third" | "GPA" | "International" | "NotStated";
 export type MastersGrade = "Distinction" | "Merit" | "Pass" | "International";
 
 export type PrescreenInput = {
   rightToWork: boolean;
   startMonth: string; // YYYY-MM
+  graduationMonth?: string; // YYYY-MM, graduation or expected graduation
   firstDegree: {
     university: string;
     grade: FirstDegreeGrade;
@@ -29,6 +30,8 @@ export type PrescreenInput = {
 export type PrescreenContext = {
   settings: CycleSettings;
   closeDate: string; // YYYY-MM-DD
+  /** Latest acceptable graduation date for the job (YYYY-MM-DD). Blank: no graduation check. */
+  latestGraduationDate?: string | null;
   universities: University[];
 };
 
@@ -36,7 +39,7 @@ export type CheckResult = "pass" | "reject" | "review" | "n/a";
 export type Outcome = "pass" | "reject" | "review";
 
 export type PrescreenCheck = {
-  key: "rightToWork" | "startMonth" | "firstDegreeGrade" | "mastersGrade" | "university" | "writtenAnswers";
+  key: "rightToWork" | "startMonth" | "graduation" | "firstDegreeGrade" | "mastersGrade" | "university" | "writtenAnswers";
   label: string;
   result: CheckResult;
   reason: string;
@@ -69,6 +72,17 @@ function checkStartMonth(input: PrescreenInput, ctx: PrescreenContext): Prescree
   };
 }
 
+function checkGraduation(input: PrescreenInput, ctx: PrescreenContext): PrescreenCheck {
+  const base = { key: "graduation" as const, label: "Graduation date" };
+  if (!ctx.latestGraduationDate) return { ...base, result: "n/a", reason: "No graduation date limit for this job" };
+  const latest = ctx.latestGraduationDate.slice(0, 7);
+  if (!input.graduationMonth) return { ...base, result: "reject", reason: "Graduation date not given" };
+  if (monthIsAfter(input.graduationMonth, latest)) {
+    return { ...base, result: "reject", reason: `Graduates ${formatMonth(input.graduationMonth)}, later than the latest accepted ${formatMonth(latest)}` };
+  }
+  return { ...base, result: "pass", reason: `Graduates ${formatMonth(input.graduationMonth)} (latest accepted: ${formatMonth(latest)})` };
+}
+
 function checkFirstDegreeGrade(input: PrescreenInput, ctx: PrescreenContext): PrescreenCheck {
   const { grade, gpaScore, gpaScale, internationalGrade } = input.firstDegree;
   const s = ctx.settings.firstDegree;
@@ -89,6 +103,9 @@ function checkFirstDegreeGrade(input: PrescreenInput, ctx: PrescreenContext): Pr
   if (grade === "International") {
     return { ...base, result: "review", reason: `International grade: ${internationalGrade || "not given"}` };
   }
+  if (grade === "NotStated") {
+    return { ...base, result: "reject", reason: "Grade not stated" };
+  }
   if (s.passingClassifications.includes(grade)) {
     return { ...base, result: "pass", reason: grade };
   }
@@ -103,7 +120,7 @@ function checkMastersGrade(input: PrescreenInput, ctx: PrescreenContext): Prescr
     return { ...base, result: "review", reason: `International grade: ${m.internationalGrade || "not given"}` };
   }
   if (ctx.settings.masters.rejectingGrades.includes(m.grade)) {
-    return { ...base, result: "reject", reason: `Masters grade: ${m.grade}` };
+    return { ...base, result: "reject", reason: `Masters grade: ${m.grade}, below Merit` };
   }
   return { ...base, result: "pass", reason: m.grade };
 }
@@ -152,6 +169,7 @@ export function runPrescreen(input: PrescreenInput, ctx: PrescreenContext): Pres
   const checks = [
     checkRightToWork(input),
     checkStartMonth(input, ctx),
+    checkGraduation(input, ctx),
     checkFirstDegreeGrade(input, ctx),
     checkMastersGrade(input, ctx),
     checkUniversity(input, ctx),

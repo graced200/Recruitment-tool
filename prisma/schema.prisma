@@ -1,5 +1,6 @@
-// Phase 1 schema. SQLite for local development; target is PostgreSQL (UK South).
+// SQLite for local development; target is PostgreSQL in the UK.
 // JSON fields are stored as strings so the schema works unchanged on both.
+// "Role" is a job posting (shown as "Job" everywhere in the tool).
 
 generator client {
   provider = "prisma-client-js"
@@ -11,150 +12,127 @@ datasource db {
 }
 
 model Role {
-  id             String      @id @default(cuid())
-  slug           String      @unique // form path: /apply/<slug>
-  title          String
-  location       String
-  salaryText     String
-  questionsJson  String // WrittenQuestion[]
-  templatesJson  String // EmailTemplates
-  criteriaJson   String      @default("{}") // ScoringCriteria per stage; defaults from the scoring framework
-  createdAt      DateTime    @default(now())
-  cycles         Cycle[]
-  candidates     Candidate[]
-  owners         RoleOwner[]
-}
-
-// Staff invited into the tool. Sign-in is with STL Microsoft 365 accounts;
-// only invited, active users get in.
-model User {
-  id           String       @id @default(cuid())
-  email        String       @unique
-  name         String
-  isAdmin      Boolean      @default(false)
-  active       Boolean      @default(true)
-  invitedAt    DateTime     @default(now())
-  lastSignInAt DateTime?
-  ownedRoles   RoleOwner[]
-  assignments  Assignment[]
-  scores       Score[]
-}
-
-// The hiring manager (backup admin) for a role.
-model RoleOwner {
-  roleId String
-  role   Role   @relation(fields: [roleId], references: [id])
-  userId String
-  user   User   @relation(fields: [userId], references: [id])
-
-  @@id([roleId, userId])
-}
-
-// Who screens or interviews which candidate.
-model Assignment {
-  id          String    @id @default(cuid())
-  candidateId String
-  candidate   Candidate @relation(fields: [candidateId], references: [id])
-  userId      String
-  user        User      @relation(fields: [userId], references: [id])
-  stage       String // cv_screening | round1 | round2_presentation | round2_director
-  createdAt   DateTime  @default(now())
-
-  @@unique([candidateId, userId, stage])
-}
-
-// One scorer's scores for one candidate at one stage. Locks on submit.
-model Score {
-  id             String    @id @default(cuid())
-  candidateId    String
-  candidate      Candidate @relation(fields: [candidateId], references: [id])
-  userId         String
-  user           User      @relation(fields: [userId], references: [id])
-  stage          String
-  itemsJson      String // { criterionId, value, comment }[]
-  overallComment String?
-  total          Int
-  maxTotal       Int
-  decision       String? // cv_screening: interview | reject
-  submittedAt    DateTime?
-  reopenedAt     DateTime?
-  reopenedBy     String?
-  updatedAt      DateTime  @updatedAt
-
-  @@unique([candidateId, userId, stage])
+  id              String       @id @default(cuid())
+  slug            String       @unique // form path: /apply/<slug>
+  title           String
+  location        String
+  salaryText      String
+  status          String       @default("Open") // Open | Interviewing | Closed | Archived
+  stagesJson      String // Stage[] in order (configurable per job)
+  questionsJson   String // WrittenQuestion[]
+  templatesJson   String // EmailTemplates
+  criteriaJson    String       @default("{}") // scoring criteria per stage
+  hiringManagerId String?
+  hiringManager   User?        @relation("HiringManager", fields: [hiringManagerId], references: [id])
+  createdAt       DateTime     @default(now())
+  cycles          Cycle[]
+  candidates      Candidate[]
+  releases        ScoreRelease[]
 }
 
 model Cycle {
-  id                 String      @id @default(cuid())
-  roleId             String
-  role               Role        @relation(fields: [roleId], references: [id])
-  kickOffDate        String // YYYY-MM-DD, UK date
-  closeDate          String // YYYY-MM-DD, UK date; form closes at end of this day (Europe/London)
-  settingsJson       String // CycleSettings (pre-screen thresholds, offsets, delays, scheduling)
-  universitiesJson   String // University[] snapshot taken at kick-off
-  rankingEditions    String // which ranking editions the snapshot is from
-  createdAt          DateTime    @default(now())
-  candidates         Candidate[]
+  id                     String      @id @default(cuid())
+  roleId                 String
+  role                   Role        @relation(fields: [roleId], references: [id])
+  kickOffDate            String // YYYY-MM-DD
+  closeDate              String // YYYY-MM-DD; changeable mid-round (logged)
+  latestGraduationDate   String? // YYYY-MM-DD; blank = no graduation check; changeable mid-round (logged)
+  settingsJson           String
+  universitiesJson       String
+  rankingEditions        String
+  createdAt              DateTime    @default(now())
+  candidates             Candidate[]
+}
+
+model User {
+  id               String       @id @default(cuid())
+  email            String       @unique
+  name             String
+  isAdmin          Boolean      @default(false)
+  canScreen        Boolean      @default(false) // permission to screen CVs
+  active           Boolean      @default(true)
+  settingsJson     String       @default("{}") // personal settings, e.g. notifications
+  invitedAt        DateTime     @default(now())
+  lastSignInAt     DateTime?
+  lastReminderAt   DateTime?
+  managedJobs      Role[]       @relation("HiringManager")
+  assignments      Assignment[]
+  scores           Score[]
 }
 
 model Candidate {
-  id                 String   @id @default(cuid())
-  roleId             String
-  role               Role     @relation(fields: [roleId], references: [id])
-  cycleId            String
-  cycle              Cycle    @relation(fields: [cycleId], references: [id])
+  id                  String   @id @default(cuid())
+  roleId              String
+  role                Role     @relation(fields: [roleId], references: [id])
+  cycleId             String
+  cycle               Cycle    @relation(fields: [cycleId], references: [id])
+  number              Int // per job, for "Candidate 014"
 
-  // Status: Applied | Held for review | Pre-screen passed | ... | Rejected | Withdrawn – no response
-  status             String
-  rejectedStage      String? // e.g. "Pre-screen" when status is Rejected
+  stage               String // key of the job's current stage
+  outcome             String // active | rejected | withdrawn | withdrawn_no_response | on_hold | offer_declined | hired
+  outcomeAt           DateTime?
+  outcomeReason       String?
+  rejectedStage       String? // stage name when rejected
+  stageEnteredAt      DateTime @default(now())
 
-  firstName          String
-  lastName           String
-  email              String
-  phone              String
-  linkedIn           String?
-  source             String
-  sourceOther        String?
+  // Pre-screening: pending_auto_reject | held | awaiting_manual | passed | rejected
+  prescreenState      String
+  prescreenOutcome    String // automatic result: pass | reject | review
+  prescreenChecks     String
+  manualChecksJson    String   @default("{}")
+  manualDecisionBy    String?
+  manualReason        String?
 
-  rightToWork        Boolean
-  needsSponsorship   Boolean?
-  startMonth         String // YYYY-MM
+  firstName           String
+  lastName            String
+  email               String
+  phone               String
+  linkedIn            String?
+  source              String
+  sourceOther         String?
+  rightToWork         Boolean
+  needsSponsorship    Boolean?
+  startMonth          String
+  graduationMonth     String? // YYYY-MM
+  applicationJson     String
+  adjustments         String?
+  adjustmentsResponse String? // reply to the Round 1 invite (phase 3)
+  eoRef               String?  @unique
 
-  applicationJson    String // degrees + written answers (ApplicationInput minus EO)
-  adjustments        String?
-  eoRef              String?  @unique // links to EqualOpportunities.ref only
-
-  prescreenOutcome   String // pass | reject | review (the automatic result)
-  prescreenChecks    String // PrescreenCheck[]
-  overrideOutcome    String? // pass | reject | review (Kat's override)
-  overrideReason     String?
-  overrideBy         String?
-  overrideAt         DateTime?
-  manualChecksJson   String   @default("{}") // { cvLength, companyName, english } -> "ok" | "issue" | null
-
-  // CV redaction: Kat checks the redacted copy, then releases it to the screener.
-  redactedAnswersJson String? // written answers as released to the screener
+  redactedAnswersJson String?
   redactionReleasedAt DateTime?
   redactionReleasedBy String?
 
-  // CV screening decision (the screener's, or Kat's override)
-  screeningDecision   String? // interview | reject
-  screeningDecisionBy String?
-  screeningDecisionAt DateTime?
-  screeningOverridden Boolean  @default(false)
+  round1At            DateTime? // booked Round 1 time (phase 3)
+  round2At            DateTime? // Round 2 time recorded by Kat
 
-  submittedAt        DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  legalHold           Boolean  @default(false)
+  deleteAfter         DateTime?
+  anonymisedAt        DateTime?
 
-  documents          Document[]
-  emails             EmailLog[]
-  audit              AuditLog[]
-  assignments        Assignment[]
-  scores             Score[]
+  submittedAt         DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  documents           Document[]
+  emails              EmailLog[]
+  audit               AuditLog[]
+  assignments         Assignment[]
+  scores              Score[]
+  history             StageHistory[]
+
+  @@unique([roleId, number])
 }
 
-// Equal opportunities answers, stored apart from the candidate:
-// no name, email or university. Linked only by a random ref.
+model StageHistory {
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  stage       String
+  enteredAt   DateTime
+  leftAt      DateTime?
+  result      String? // progressed | rejected | withdrawn | on_hold
+}
+
 model EqualOpportunities {
   id          String   @id @default(cuid())
   ref         String   @unique
@@ -163,37 +141,89 @@ model EqualOpportunities {
 }
 
 model Document {
-  id           String    @id @default(cuid())
-  candidateId  String
-  candidate    Candidate @relation(fields: [candidateId], references: [id])
-  kind         String // cv_original | cv_redacted (text, Kat-checked)
-  fileName     String
-  mimeType     String
-  sizeBytes    Int
-  storageKey   String // encrypted file on disk / blob storage
-  createdAt    DateTime  @default(now())
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  kind        String // cv_original | cv_redacted
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  createdAt   DateTime  @default(now())
 }
 
-// Email log doubles as the scheduled-email queue.
+model Assignment {
+  id                String    @id @default(cuid())
+  candidateId       String
+  candidate         Candidate @relation(fields: [candidateId], references: [id])
+  userId            String
+  user              User      @relation(fields: [userId], references: [id])
+  stage             String // cv_screening | round1 | round2_presentation | round2_director
+  createdAt         DateTime  @default(now())
+  conflictFlaggedAt DateTime?
+  conflictNote      String?
+
+  @@unique([candidateId, userId, stage])
+}
+
+model Score {
+  id             String    @id @default(cuid())
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id])
+  userId         String
+  user           User      @relation(fields: [userId], references: [id])
+  stage          String
+  itemsJson      String
+  overallComment String?
+  total          Int
+  maxTotal       Int
+  decision       String? // reject | recommend | strong_recommend
+  submittedAt    DateTime?
+  reopenedAt     DateTime?
+  reopenedBy     String?
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([candidateId, userId, stage])
+}
+
+// "Release scores now" for a job's round.
+model ScoreRelease {
+  id         String   @id @default(cuid())
+  roleId     String
+  role       Role     @relation(fields: [roleId], references: [id])
+  stage      String // round1 | round2
+  releasedAt DateTime @default(now())
+  releasedBy String
+
+  @@unique([roleId, stage])
+}
+
+// Editable text, e.g. the candidate privacy notice.
+model Content {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
 model EmailLog {
-  id           String    @id @default(cuid())
-  candidateId  String
-  candidate    Candidate @relation(fields: [candidateId], references: [id])
-  template     String // confirmation | prescreenRejection | ...
-  toAddress    String
-  fromAddress  String
-  subject      String
-  body         String
-  status       String // scheduled | sent | cancelled | blocked | failed
-  sendAfter    DateTime
-  sentAt       DateTime?
-  cancelledAt  DateTime?
-  cancelledBy  String?
-  error        String?
-  createdAt    DateTime  @default(now())
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  template    String
+  toAddress   String
+  fromAddress String
+  subject     String
+  body        String
+  status      String // scheduled | sending | sent | cancelled | blocked | failed
+  sendAfter   DateTime
+  sentAt      DateTime?
+  cancelledAt DateTime?
+  cancelledBy String?
+  error       String?
+  createdAt   DateTime  @default(now())
 }
 
-// What the mock mail adapter "sent". Replaced by Microsoft Graph in phase 5.
 model MockMailbox {
   id          String   @id @default(cuid())
   fromAddress String
@@ -207,8 +237,9 @@ model AuditLog {
   id          String     @id @default(cuid())
   candidateId String?
   candidate   Candidate? @relation(fields: [candidateId], references: [id])
+  roleId      String?
   actor       String
-  action      String // view | create | override | cancel_email | update_settings | ...
+  action      String
   detail      String?
   at          DateTime   @default(now())
 }
