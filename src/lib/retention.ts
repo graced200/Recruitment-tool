@@ -2,9 +2,8 @@
 // 6 months after rejection or withdrawal (offer declined: 6 months after the offer was made),
 // unless Kat has placed a legal hold. Deletion anonymises the record so it can no longer be
 // linked to the person, keeping only anonymised totals for reports.
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { db } from "./db";
+import { deleteStored } from "./storage";
 import { audit } from "./audit";
 import { canCorrectOrDeleteCandidate, canSetLegalHold, isJobManager, type Viewer } from "./access";
 
@@ -22,10 +21,7 @@ const actorOf = (v: Viewer) => `${v.name} <${v.email}>`;
 export async function anonymiseCandidate(candidateId: string, reason: string, actor: string, now = new Date()) {
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { documents: true } });
   if (c.anonymisedAt) return;
-  const dir = path.resolve(process.env.STORAGE_DIR || "./storage");
-  for (const d of c.documents) {
-    await unlink(path.join(dir, d.storageKey)).catch(() => undefined);
-  }
+  for (const d of c.documents) await deleteStored(d.storageKey);
   await db.$transaction([
     db.document.deleteMany({ where: { candidateId } }),
     db.emailLog.deleteMany({ where: { candidateId } }),

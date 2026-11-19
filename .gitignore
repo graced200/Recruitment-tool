@@ -9,3 +9,6 @@ prisma/*.db-journal
 storage/
 coverage/
 storage-test/
+prisma/postgres/
+.netlify/
+.env.netlify

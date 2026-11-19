@@ -224,6 +224,13 @@ model EmailLog {
   createdAt   DateTime  @default(now())
 }
 
+// Encrypted file bytes, for hosts with no persistent disk (STORAGE_DRIVER=db).
+model StoredFile {
+  key       String   @id
+  data      Bytes
+  createdAt DateTime @default(now())
+}
+
 model MockMailbox {
   id          String   @id @default(cuid())
   fromAddress String

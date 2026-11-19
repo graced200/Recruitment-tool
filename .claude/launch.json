@@ -4,8 +4,28 @@
     {
       "name": "recruitment-dev",
       "runtimeExecutable": "C:\\Users\\GraceDonnelly\\AppData\\Local\\Programs\\nodejs\\node.exe",
-      "runtimeArgs": ["node_modules/next/dist/bin/next", "dev", "-p", "3000"],
+      "runtimeArgs": [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "-p",
+        "3000"
+      ],
       "port": 3000
+    },
+    {
+      "name": "recruitment-netlify-like",
+      "runtimeExecutable": "C:\\Users\\GraceDonnelly\\AppData\\Local\\Programs\\nodejs\\node.exe",
+      "runtimeArgs": [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "-p",
+        "3001"
+      ],
+      "port": 3001,
+      "env": {
+        "SITE_PASSWORD": "local-test-pass",
+        "STORAGE_DRIVER": "db"
+      }
     }
   ]
 }

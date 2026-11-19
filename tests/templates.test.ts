@@ -56,3 +56,20 @@ describe("Email templates", () => {
     await expect(sendNow({ candidateId: id, template: key })).rejects.toThrow(/interviewDate/);
   });
 });
+
+describe("Database file storage (Netlify test site)", () => {
+  it("stores, reads back and deletes encrypted files in the database", async () => {
+    const { storeEncrypted, readDecrypted, deleteStored } = await import("@/lib/storage");
+    process.env.STORAGE_DRIVER = "db";
+    try {
+      const key = await storeEncrypted(Buffer.from("%PDF-1.4 test"));
+      const row = await db.storedFile.findUniqueOrThrow({ where: { key } });
+      expect(Buffer.from(row.data).toString()).not.toContain("%PDF"); // encrypted at rest
+      expect((await readDecrypted(key)).toString()).toBe("%PDF-1.4 test");
+      await deleteStored(key);
+      expect(await db.storedFile.count({ where: { key } })).toBe(0);
+    } finally {
+      delete process.env.STORAGE_DRIVER;
+    }
+  });
+});

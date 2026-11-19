@@ -1,0 +1,14 @@
+# Netlify TEST site only: made-up candidates and staff. Not for real applicant data:
+# Netlify runs the app's server code outside the UK. The live tool goes on UK hosting.
+
+[build]
+  command = "npm run build:netlify"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["@prisma/client", ".prisma", "pdfjs-dist", "mammoth"]
+  included_files = ["node_modules/.prisma/client/**", "node_modules/@prisma/client/**"]

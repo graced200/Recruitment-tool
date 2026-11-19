@@ -3,7 +3,8 @@
 STL Partners' in-house recruitment tool, from application to offer. Built from the
 *Recruitment tool – build specification* and reworked to the *cohesion brief* (one shared
 experience). Where they differ, the brief wins. Decisions on top of both are in
-[DECISIONS.md](DECISIONS.md).
+[DECISIONS.md](DECISIONS.md). Both scoping documents are in [docs/](docs/), and
+[CLAUDE.md](CLAUDE.md) is a handover summary for anyone picking the project up.
 
 ## What's built
 
