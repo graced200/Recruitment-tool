@@ -7,6 +7,8 @@ import { listProfiles } from "@/lib/people";
 import { formatUkDateTime } from "@/lib/dates";
 import { parseTemplates, templateName } from "@/lib/mail/templates";
 import { emailKind } from "@/lib/mail/inbox";
+import { inviteSummary } from "@/lib/interviews";
+import { attachmentNames } from "@/lib/mail/attachments";
 import { candidateLabel, parseStages, stageByKey } from "@/lib/stages";
 import { ActionForm } from "../../ActionForm";
 import { EmailStatusPill, OutcomePill } from "../../ui";
@@ -125,6 +127,8 @@ export default async function CandidateProfile({ params }: { params: Promise<{ p
                       <div className="small muted" style={{ marginTop: 6 }}>From {e.fromAddress} to {e.toAddress}{e.loggedBy ? ` · logged by ${e.loggedBy.replace(/ <.*>$/, "")}` : ""}</div>
                       <p className="small" style={{ whiteSpace: "pre-wrap" }}>{e.body}</p>
                     </details>
+                    {inviteSummary(e) && <div className="small" style={{ marginTop: 4 }}>{inviteSummary(e)}</div>}
+                    {attachmentNames(e.attachmentsJson).length > 0 && <div className="small muted" style={{ marginTop: 2 }}>Attached: {attachmentNames(e.attachmentsJson).join(", ")}</div>}
                   </td>
                   <td><EmailStatusPill status={e.status} /></td>
                 </tr>

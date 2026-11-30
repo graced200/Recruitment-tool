@@ -10,6 +10,7 @@ import {
 } from "@/lib/screening";
 import { confirmMovedToSafeHR, offerDeclined } from "@/lib/retention";
 import { ukLocalToInstant } from "@/lib/dates";
+import { scheduleInterview } from "@/lib/interviews";
 import type { ActionResult } from "../ActionForm";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "");
@@ -135,4 +136,23 @@ export async function scoreAction(
 export async function conflictAction(jobId: string, candidateId: string, note: string): Promise<ActionResult> {
   const v = await requireViewer();
   return run(jobId, () => flagConflict(v, candidateId, note), "Conflict flagged. Kat has been told and will reassign this candidate");
+}
+
+export async function scheduleInterviewAction(jobId: string, candidateId: string, _p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  const slot = s(fd, "slot");
+  if (!slot) return { error: "Choose a time when everyone is free" };
+  let summary = "";
+  const r = await run(jobId, async () => {
+    const e = await scheduleInterview(v, candidateId, {
+      templateKey: s(fd, "template"),
+      start: new Date(slot),
+      durationMin: Number(s(fd, "dur")),
+      location: s(fd, "location"),
+      inviteeIds: fd.getAll("with").map(String),
+      bookOverClashes: s(fd, "bookOverClashes") === "yes",
+    });
+    summary = `Invite sent to the candidate and calendar invites to the interviewers (${e.toAddress})`;
+  }, "");
+  return r?.error ? r : { ok: summary };
 }

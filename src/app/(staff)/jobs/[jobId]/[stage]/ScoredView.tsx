@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import {
-  canOpenApplication, canReleaseScores, canReopenScore, isJobManager, scoringSlot, showName, type Viewer,
+  canOpenApplication, canReleaseScores, canSeeCorrespondence, canReopenScore, isJobManager, scoringSlot, showName, type Viewer,
 } from "@/lib/access";
 import { BANDS, DEFAULT_CRITERIA } from "@/lib/criteria";
 import { formatUkDateTime } from "@/lib/dates";
+import { emailKind } from "@/lib/mail/inbox";
+import { parseTemplates, templateName } from "@/lib/mail/templates";
+import { inviteSummary } from "@/lib/interviews";
+import { attachmentNames } from "@/lib/mail/attachments";
 import { findIdentifiers } from "@/lib/redaction";
 import { getRedactedCv, rankings, SLOT_LABEL, type RankingRow } from "@/lib/screening";
 import { candidateLabel, SCORER_SLOTS, type Stage } from "@/lib/stages";
@@ -18,7 +22,7 @@ import {
 } from "../../actions";
 import ScoreForm from "./ScoreForm";
 
-type Job = { id: string; title: string; questionsJson: string; criteriaJson: string };
+type Job = { id: string; title: string; questionsJson: string; criteriaJson: string; templatesJson: string };
 
 export default async function ScoredView({
   v, job, stages, stage, selectedId, showRankings,
@@ -88,6 +92,9 @@ export default async function ScoredView({
     const redactedCv = kind === "cv_screening" && openable ? await getRedactedCv(c.id) : null;
     const scored = c.scores.some((s) => s.stage === "cv_screening" && s.submittedAt);
     const staff = manager ? await db.user.findMany({ where: { active: true }, orderBy: { name: "asc" } }) : [];
+    const showEmails = kind !== "cv_screening" && canSeeCorrespondence(v, c);
+    const emails = showEmails ? await db.emailLog.findMany({ where: { candidateId: c.id }, orderBy: { createdAt: "asc" } }) : [];
+    const templates = parseTemplates(job.templatesJson);
 
     return (
       <>
@@ -153,6 +160,33 @@ export default async function ScoredView({
             )}
           </div>
         )}
+        {showEmails && (
+          <div className="card">
+            <h2>Correspondence</h2>
+            {emails.length === 0 ? <p className="muted">No emails yet.</p> : (
+              <table>
+                <tbody>
+                  {[...emails].sort((x, y) => (x.sentAt ?? x.sendAfter).getTime() - (y.sentAt ?? y.sendAfter).getTime()).map((e) => (
+                    <tr key={e.id}>
+                      <td className="small" style={{ width: 170 }}>{e.sentAt ? `${e.direction === "in" ? "Received" : "Sent"} ${formatUkDateTime(e.sentAt)}` : e.cancelledAt ? "Cancelled" : `Due ${formatUkDateTime(e.sendAfter)}`}</td>
+                      <td>
+                        <details>
+                          <summary><strong>{e.direction === "in" ? "← " : "→ "}{e.subject}</strong> <span className="small muted">· {emailKind(e) || templateName(templates, e.template)}</span></summary>
+                          <div className="small muted" style={{ marginTop: 6 }}>From {e.fromAddress} to {e.toAddress}</div>
+                          <p className="small" style={{ whiteSpace: "pre-wrap" }}>{e.body}</p>
+                        </details>
+                        {inviteSummary(e) && <div className="small" style={{ marginTop: 4 }}>{inviteSummary(e)}</div>}
+                        {attachmentNames(e.attachmentsJson).length > 0 && <div className="small muted" style={{ marginTop: 2 }}>Attached: {attachmentNames(e.attachmentsJson).join(", ")}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <p className="small muted">Emails to and from the candidate about this job. Seen by Kat, the hiring manager and the candidate&apos;s interviewers.</p>
+          </div>
+        )}
+
         {!openable && !manager && (
           <p className="small muted">Only the people assigned to this candidate can open their application.</p>
         )}
@@ -188,10 +222,18 @@ export default async function ScoredView({
               <RedactionTools jobId={job.id} c={c} questions={questions} redactedAnswers={redactedAnswers} redactedCv={redactedCv} app={app} />
             )}
 
+            {kind === "round1" && (
+              <>
+                <h3>Round 1 interview</h3>
+                <p style={{ marginTop: 0 }}><Link className="btn" href={`/jobs/${job.id}/schedule/${c.id}`}>Schedule interview</Link></p>
+                <p className="small muted">Book it yourself using the interviewers&apos; calendars, or leave the candidate to book their own slot (phase 3); the same page shows the times they&apos;d be offered.{c.round1At ? ` Booked: ${formatUkDateTime(c.round1At)}.` : ""}</p>
+              </>
+            )}
             {kind === "round2" && (
               <>
-                <h3>Round 2 date</h3>
-                <p className="small muted" style={{ marginTop: 0 }}>Round 2 is arranged outside the tool. Record when it takes place.</p>
+                <h3>Round 2 interview</h3>
+                <p style={{ marginTop: 0 }}><Link className="btn" href={`/jobs/${job.id}/schedule/${c.id}`}>Schedule interview</Link></p>
+                <p className="small muted">Find a time using the interviewers&apos; calendars and send the invite. If it was arranged another way, record the date here instead.</p>
                 <ActionForm action={round2DateAction.bind(null, job.id, c.id)} submit="Save date" secondary>
                   <div className="row" style={{ marginBottom: 8 }}>
                     <input type="date" name="date" defaultValue={c.round2At ? c.round2At.toISOString().slice(0, 10) : ""} style={{ maxWidth: 180 }} />

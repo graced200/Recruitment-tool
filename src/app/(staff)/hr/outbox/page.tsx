@@ -21,6 +21,7 @@ export default async function Outbox() {
         <div className="card" key={m.id}>
           <div className="spread"><strong>{m.subject}</strong><span className="small muted">{formatUkDateTime(m.sentAt)}</span></div>
           <div className="small muted">From {m.fromAddress} to {m.toAddress}</div>
+          {m.attachmentsJson && <div className="small muted">Attached: {(JSON.parse(m.attachmentsJson) as string[]).join(", ")}</div>}
           <pre className="mail">{m.body}</pre>
         </div>
       ))}

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
 import { audit } from "./audit";
+import { removeTemplateAttachments } from "./mail/attachments";
 import { isCycleLocked } from "./roles";
 import { DEFAULT_CYCLE_SETTINGS, DEFAULT_QUESTIONS, parseSettings, type WrittenQuestion } from "./settings";
 import { DEFAULT_TEMPLATES, isBuiltIn, parseTemplates, unknownPlaceholders, type TemplateKey } from "./mail/templates";
@@ -82,6 +83,9 @@ export async function removeJob(v: Viewer, jobId: string) {
   if (job._count.candidates > 0) throw new Error("This job has applications. Set its status to Archived instead");
   await db.cycle.deleteMany({ where: { roleId: jobId } });
   await db.scoreRelease.deleteMany({ where: { roleId: jobId } });
+  for (const a of await db.templateAttachment.findMany({ where: { roleId: jobId }, select: { templateKey: true }, distinct: ["templateKey"] })) {
+    await removeTemplateAttachments(jobId, a.templateKey);
+  }
   await db.role.delete({ where: { id: jobId } });
   await audit("remove_job", { actor: actorOf(v), detail: job.title });
 }
@@ -211,5 +215,6 @@ export async function deleteTemplate(roleId: string, key: string, actor: string)
   const name = t[key]?.name;
   delete t[key];
   await db.role.update({ where: { id: roleId }, data: { templatesJson: JSON.stringify(t) } });
+  await removeTemplateAttachments(roleId, key);
   await audit("delete_template", { roleId, actor, detail: `${role.title}: ${name}` });
 }

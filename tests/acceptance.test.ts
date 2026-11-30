@@ -4,16 +4,22 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { loadViewer } from "@/lib/auth/current";
 import {
-  canOpenApplication, canSeeAuditLog, canSeeCandidateRows, canSeeCandidates, canSeeEqualOpportunities, canSeeHrInformation, canSeeReports, showName, type Viewer,
+  canOpenApplication, canSeeAuditLog, canSeeCandidateRows, canSeeCandidates, canSeeCorrespondence, canSeeStaffCalendar, canSeeEqualOpportunities, canSeeHrInformation, canSeeReports, showName, type Viewer,
 } from "@/lib/access";
 import { listProfiles, mergePeople, splitApplication } from "@/lib/people";
 import { submitApplication } from "@/lib/applications";
 import { DEMO_CANDIDATES, demoCv } from "@/lib/seedData";
 import { seedDemoPipeline, DEFAULT_ROUND1_ITEMS } from "./fixtures";
-import { flagConflict, rankings, releaseScores, reopenScore, saveScore } from "@/lib/screening";
+import { assignSlot, flagConflict, rankings, releaseScores, reopenScore, saveScore } from "@/lib/screening";
 import { progressCandidate, rejectCandidate, setCandidateOutcome } from "@/lib/pipeline";
 import { anonymiseCandidate, deleteOldUnfiledEmails, runRetention, setLegalHold } from "@/lib/retention";
 import { discardEmail, fileEmail, logEmail, receiveEmail } from "@/lib/mail/inbox";
+import { addDays, addWorkingDays, availability, mockMeetings, mondayOf, shownSubject, ukDate } from "@/lib/calendar";
+import { round1Offer, scheduleInterview } from "@/lib/interviews";
+import { staffCalendar } from "@/lib/staffCalendar";
+import { addAttachment, removeAttachment } from "@/lib/mail/attachments";
+import { createTemplate, deleteTemplate } from "@/lib/roleAdmin";
+import { sendNow } from "@/lib/mail/queue";
 import { exportCandidate } from "@/lib/exportCandidate";
 import { runReminders } from "@/lib/reminders";
 import { parseStages } from "@/lib/stages";
@@ -303,6 +309,155 @@ describe("Correspondence both ways", () => {
     expect(await db.emailLog.findUnique({ where: { id: e.id } })).not.toBeNull();
     await deleteOldUnfiledEmails(new Date(Date.now() + 190 * 24 * 3600_000));
     expect(await db.emailLog.findUnique({ where: { id: e.id } })).toBeNull();
+  });
+});
+
+describe("Interview scheduling and calendar availability", () => {
+  const round2Candidate = () => db.candidate.findFirstOrThrow({ where: { roleId: jobId, stage: "round2", outcome: "active" }, include: { assignments: { include: { user: true } } } });
+  const panelOf = (c: Awaited<ReturnType<typeof round2Candidate>>) =>
+    [...new Map(c.assignments.filter((a) => a.stage.startsWith("round2")).map((a) => [a.userId, { id: a.user.id, name: a.user.name, email: a.user.email }])).values()];
+  const weekAfterNext = () => Array.from({ length: 5 }, (_, i) => addDays(addDays(mondayOf(ukDate(new Date())), 14), i));
+
+  it("mock calendars are the same every time and only on working days", () => {
+    expect(mockMeetings("alex@stlpartners.test", "2026-12-08")).toEqual(mockMeetings("alex@stlpartners.test", "2026-12-08"));
+    expect(mockMeetings("alex@stlpartners.test", "2026-12-12")).toEqual([]); // a Saturday
+  });
+
+  it("the organiser sees what's in calendars, except entries marked Private", () => {
+    const days = Array.from({ length: 120 }, (_, i) => addDays("2027-01-04", i));
+    const all = ["alex@stlpartners.test", "hana@stlpartners.test", "dana@stlpartners.test"].flatMap((e) => days.flatMap((d) => mockMeetings(e, d)));
+    expect(all.some((e) => e.subject === "Focus time")).toBe(true);
+    const priv = all.find((e) => e.isPrivate)!;
+    expect(shownSubject(priv)).toBe("Private appointment");
+    expect(shownSubject({ ...priv, isPrivate: false, subject: "Reading: industry report" })).toBe("Reading: industry report");
+  });
+
+  it("the organiser schedules Round 2 at a time when the whole panel is free, and the invites go out", async () => {
+    const c = await round2Candidate();
+    const panel = panelOf(c);
+    expect(panel.map((p) => p.name).sort()).toEqual(["Alex Interviewer", "Dana Director", "Hana Hiring-Manager"].sort());
+    const grid = await availability(panel, weekAfterNext(), 60, new Date());
+    const slots = grid.flatMap((d) => d.slots);
+    const free = slots.find((x) => x.clashes.length === 0)!;
+    const soft = slots.find((x) => x.clashes.length > 0 && !x.clashes.some((k) => k.hard) && x.start.getTime() >= free.start.getTime() + 3600_000);
+    const input = { templateKey: "round2Invite", start: free.start, durationMin: 60, location: "London office", inviteeIds: panel.map((p) => p.id) };
+
+    await expect(scheduleInterview(V.interviewer, c.id, input)).rejects.toThrow(/Only Kat or the hiring manager/);
+    if (soft) await expect(scheduleInterview(V.kat, c.id, { ...input, start: soft.start })).rejects.toThrow(/I've checked with them/);
+    await db.mockMailbox.deleteMany();
+    const e = await scheduleInterview(V.hm, c.id, input);
+    expect(e).toMatchObject({ kind: "interview_invite", status: "sent", toAddress: c.email });
+    expect(e.body).toContain("London office");
+    const invite = await db.emailLog.findUniqueOrThrow({ where: { id: e.id } });
+    expect(JSON.parse(invite.invitedJson!).map((p: { name: string }) => p.name)).toHaveLength(3);
+    expect(invite.interviewAt?.getTime()).toBe(free.start.getTime());
+    expect((await db.candidate.findUniqueOrThrow({ where: { id: c.id } })).round2At?.getTime()).toBe(free.start.getTime());
+    const calendarInvites = await db.mockMailbox.findMany({ where: { subject: { startsWith: "Calendar invite" } } });
+    expect(calendarInvites.map((m) => m.toAddress).sort()).toEqual(panel.map((p) => p.email).sort());
+    // The interview is now in the panel's calendars, and can't be booked over even when confirmed.
+    await expect(scheduleInterview(V.kat, c.id, { ...input, bookOverClashes: true })).rejects.toThrow(/Can't book over .*Interview/);
+    // Something like focus time can be booked over once the organiser has checked with the person.
+    if (soft) {
+      const over = await scheduleInterview(V.kat, c.id, { ...input, start: soft.start, bookOverClashes: true });
+      expect(over.interviewAt?.getTime()).toBe(soft.start.getTime());
+      const logged = await db.auditLog.findFirstOrThrow({ where: { candidateId: c.id, action: "interview_scheduled" }, orderBy: { at: "desc" } });
+      expect(logged.detail).toContain("booked over");
+    }
+  });
+
+  it("only a candidate at Round 2 can be scheduled this way", async () => {
+    const earlier = await db.candidate.findFirstOrThrow({ where: { roleId: jobId, stage: "cv_screening", outcome: "active" } });
+    await expect(scheduleInterview(V.kat, earlier.id, { templateKey: "round2Invite", start: new Date(Date.now() + 86_400_000), durationMin: 60, location: "x", inviteeIds: [V.hm.id] })).rejects.toThrow(/isn't at an interview stage/);
+  });
+
+  it("the organiser can also schedule Round 1 themselves, seeing the two interviewers' calendars", async () => {
+    const c = await db.candidate.findFirstOrThrow({ where: { roleId: jobId, stage: "cv_screening", outcome: "active" } });
+    await progressCandidate(V.kat, c.id);
+    await assignSlot(V.kat, c.id, "round1", [V.interviewer.id, V.interviewer2.id]);
+    const panel = [V.interviewer, V.interviewer2].map((u) => ({ id: u.id, name: u.name, email: u.email }));
+    const grid = await availability(panel, weekAfterNext(), 60, new Date());
+    const free = grid.flatMap((d) => d.slots).find((x) => x.clashes.length === 0)!;
+    const input = { templateKey: "round1ScheduledInvite", start: free.start, durationMin: 60, location: "Microsoft Teams", inviteeIds: panel.map((p) => p.id) };
+    await expect(scheduleInterview(V.kat, c.id, { ...input, templateKey: "round2Invite" })).rejects.toThrow(/Choose an invite template/);
+    const e = await scheduleInterview(V.kat, c.id, input);
+    expect(e.body).toContain("Microsoft Teams");
+    expect(e.body).toMatch(/first stage interview on \w+day, \d+ \w+ \d{4} at \d{2}:\d{2} \(UK time\)/);
+    expect((await db.candidate.findUniqueOrThrow({ where: { id: c.id } })).round1At?.getTime()).toBe(free.start.getTime());
+  });
+
+  it("Round 1 candidates are only offered times when their whole panel is free, 2 working days ahead", async () => {
+    const { panel, grid } = await round1Offer(r1Ids[0]);
+    expect(panel.length).toBe(2);
+    const first = addWorkingDays(ukDate(new Date()), 2);
+    for (const d of grid) expect(d.date >= first).toBe(true);
+    expect(grid.flatMap((d) => d.slots).some((x) => x.clashes.length === 0)).toBe(true);
+  });
+
+  it("the hiring manager and the candidate's interviewers see the job's correspondence; others don't", async () => {
+    const c = await round2Candidate();
+    expect(canSeeCorrespondence(V.kat, c)).toBe(true);
+    expect(canSeeCorrespondence(V.hm, c)).toBe(true);
+    expect(canSeeCorrespondence(V.interviewer, c)).toBe(true); // on the Round 2 panel
+    expect(canSeeCorrespondence(V.director, c)).toBe(false); // flagged a conflict of interest earlier
+    expect(canSeeCorrespondence(V.screener, c)).toBe(false);
+    expect(canSeeCorrespondence(V.none, c)).toBe(false);
+  });
+});
+
+describe("Files attached to email templates", () => {
+  const pdf = Buffer.from("%PDF-1.4\n% made-up briefing\n");
+
+  it("Kat or the hiring manager can attach files to a template; they go with every email from it", async () => {
+    const key = await createTemplate(jobId, { name: "Presentation briefing", subject: "Your briefing", body: "Hi {{firstName}}, the briefing is attached." }, "Kat");
+    await expect(addAttachment(V.screener, jobId, key, { fileName: "briefing.pdf", data: pdf })).rejects.toThrow(/Only Kat or the hiring manager/);
+    await expect(addAttachment(V.hm, jobId, key, { fileName: "briefing.pdf", data: Buffer.from("not really a pdf") })).rejects.toThrow(/Attach a PDF/);
+    await expect(addAttachment(V.hm, jobId, key, { fileName: "run.exe", data: pdf })).rejects.toThrow(/Attach a PDF/);
+    const a = await addAttachment(V.hm, jobId, key, { fileName: "Presentation task briefing.pdf", data: pdf });
+
+    const c = await db.candidate.findFirstOrThrow({ where: { roleId: jobId, outcome: "active", anonymisedAt: null } });
+    await db.mockMailbox.deleteMany();
+    const e = await sendNow({ candidateId: c.id, template: key as `custom_${string}` });
+    expect(JSON.parse(e.attachmentsJson!).map((x: { fileName: string }) => x.fileName)).toEqual(["Presentation task briefing.pdf"]);
+    expect((await db.mockMailbox.findFirstOrThrow({ where: { subject: "Your briefing" } })).attachmentsJson).toContain("Presentation task briefing.pdf");
+
+    // Removing the file: later emails go without it; the earlier email still shows what was sent.
+    await expect(removeAttachment(V.none, a.id)).rejects.toThrow(/Only Kat or the hiring manager/);
+    await removeAttachment(V.kat, a.id);
+    const later = await sendNow({ candidateId: c.id, template: key as `custom_${string}` });
+    expect(later.attachmentsJson).toBeNull();
+    expect((await db.emailLog.findUniqueOrThrow({ where: { id: e.id } })).attachmentsJson).toContain("Presentation task briefing.pdf");
+
+    // Deleting a template removes its files too.
+    await addAttachment(V.kat, jobId, key, { fileName: "notes.pdf", data: pdf });
+    await deleteTemplate(jobId, key, "Kat");
+    expect(await db.templateAttachment.count({ where: { roleId: jobId, templateKey: key } })).toBe(0);
+  });
+});
+
+describe("Calendar tab", () => {
+  it("Kat and hiring managers see everyone's calendar; others see only their own", async () => {
+    for (const k of ["kat", "hm", "interviewer2"] as const) expect(canSeeStaffCalendar(V[k])).toBe(true); // Jo manages Research Analyst
+    for (const k of ["screener", "interviewer", "director", "none"] as const) expect(canSeeStaffCalendar(V[k])).toBe(false);
+    const days = [ukDate(new Date())];
+    expect((await staffCalendar(V.kat, days)).length).toBeGreaterThan(5);
+    const nico = await staffCalendar(V.none, days);
+    expect(nico.map((r) => r.person.name)).toEqual(["Nico No-Assignments"]);
+    expect((await staffCalendar(V.kat, days, { q: "alex" })).map((r) => r.person.name)).toEqual(["Alex Interviewer"]);
+  });
+
+  it("interviews show the candidate's name only to the panel and the job's managers; Private entries stay private", async () => {
+    const invite = await db.emailLog.findFirstOrThrow({ where: { kind: "interview_invite", candidate: { roleId: jobId } }, include: { candidate: true }, orderBy: { createdAt: "asc" } });
+    const day = [ukDate(invite.interviewAt!)];
+    const name = `${invite.candidate!.firstName} ${invite.candidate!.lastName}`;
+    const labels = async (v: Viewer, who: string) =>
+      (await staffCalendar(v, day)).find((r) => r.person.name === who)!.days[0].entries.filter((e) => e.kind === "interview").map((e) => e.label);
+    const invited = JSON.parse(invite.invitedJson!) as { name: string }[];
+    const panelMember = invited[0].name;
+    expect((await labels(V.kat, panelMember)).some((l) => l.includes(name))).toBe(true);
+    expect((await labels(V.interviewer2, panelMember)).some((l) => l.includes(name))).toBe(false); // Jo isn't on Graduate Consultant's management
+    expect((await labels(V.interviewer2, panelMember)).some((l) => l.startsWith("Interview ("))).toBe(true);
+    const all = (await staffCalendar(V.kat, Array.from({ length: 60 }, (_, i) => addDays("2027-01-04", i)))).flatMap((r) => r.days.flatMap((d) => d.entries));
+    expect(all.some((e) => e.label === "Private appointment")).toBe(true);
   });
 });
 

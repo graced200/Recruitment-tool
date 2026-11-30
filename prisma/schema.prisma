@@ -28,6 +28,7 @@ model Role {
   cycles          Cycle[]
   candidates      Candidate[]
   releases        ScoreRelease[]
+  attachments     TemplateAttachment[]
 }
 
 model Cycle {
@@ -229,6 +230,14 @@ model EmailLog {
   direction   String     @default("out") // out (STL to candidate) | in (candidate to STL)
   source      String     @default("tool") // tool (sent by the tool) | mailbox (received at careers@) | logged (recorded by hand)
   loggedBy    String?
+  // Interview invites: which round, when, how long, and the staff invited ([{ name, email }]).
+  kind        String? // interview_invite
+  stage       String?
+  interviewAt DateTime?
+  durationMin Int?
+  invitedJson String?
+  // Files sent with the email: [{ id, fileName }] (names kept even if the file is later removed).
+  attachmentsJson String?
   template    String
   toAddress   String
   fromAddress String
@@ -253,12 +262,30 @@ model StoredFile {
 }
 
 model MockMailbox {
+  id              String   @id @default(cuid())
+  fromAddress     String
+  toAddress       String
+  subject         String
+  body            String
+  attachmentsJson String? // file names only
+  sentAt          DateTime @default(now())
+}
+
+// Files attached to a job's email template (e.g. the presentation task briefing), sent with every
+// email from that template. Stored encrypted like CVs.
+model TemplateAttachment {
   id          String   @id @default(cuid())
-  fromAddress String
-  toAddress   String
-  subject     String
-  body        String
-  sentAt      DateTime @default(now())
+  roleId      String
+  role        Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  templateKey String
+  fileName    String
+  mimeType    String
+  size        Int
+  storageKey  String
+  uploadedBy  String
+  createdAt   DateTime @default(now())
+
+  @@index([roleId, templateKey])
 }
 
 model AuditLog {

@@ -9,6 +9,8 @@ import { formatMonth, formatUkDate, formatUkDateTime } from "@/lib/dates";
 import { EO_QUESTIONS } from "@/lib/formOptions";
 import { parseTemplates, templateName } from "@/lib/mail/templates";
 import { emailKind } from "@/lib/mail/inbox";
+import { inviteSummary } from "@/lib/interviews";
+import { attachmentNames } from "@/lib/mail/attachments";
 import { countPdfPages } from "@/lib/redaction";
 import { readDecrypted } from "@/lib/storage";
 import { candidateLabel, parseStages, stageByKey } from "@/lib/stages";
@@ -161,6 +163,8 @@ export default async function CandidateRecord({ params }: { params: Promise<{ id
                       <div className="small muted" style={{ marginTop: 6 }}>From {e.fromAddress} to {e.toAddress}{e.loggedBy ? ` · logged by ${e.loggedBy.replace(/ <.*>$/, "")}` : ""}</div>
                       <p className="small" style={{ whiteSpace: "pre-wrap" }}>{e.body}</p>
                     </details>
+                    {inviteSummary(e) && <div className="small" style={{ marginTop: 4 }}>{inviteSummary(e)}</div>}
+                    {attachmentNames(e.attachmentsJson).length > 0 && <div className="small muted" style={{ marginTop: 2 }}>Attached: {attachmentNames(e.attachmentsJson).join(", ")}</div>}
                   </td>
                   <td><EmailStatusPill status={e.status} /></td>
                   <td className="small">{e.sentAt ? `${e.direction === "in" ? "Received" : "Sent"} ${formatUkDateTime(e.sentAt)}` : e.cancelledAt ? `Cancelled ${formatUkDateTime(e.cancelledAt)}` : `Due ${formatUkDateTime(e.sendAfter)}`}</td>

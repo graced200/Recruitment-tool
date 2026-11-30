@@ -12,6 +12,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const tabs = [
     { href: "/jobs", label: "Jobs" },
     ...(canSeeCandidates(v) ? [{ href: "/candidates", label: "Candidates" }] : []),
+    { href: "/calendar", label: "Calendar" },
     { href: "/settings", label: "Settings" },
     ...(canSeeReports(v) ? [{ href: "/reports", label: "Reports" }] : []),
     ...(canSeeHrInformation(v) ? [{ href: "/hr", label: "HR information" }] : []),

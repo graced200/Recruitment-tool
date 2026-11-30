@@ -5,6 +5,7 @@ import { db } from "../db";
 import { audit } from "../audit";
 import { careersFromAddress, getMailAdapter, isAllowedRecipient } from "./adapter";
 import { parseTemplates, renderTemplate, type TemplateKey } from "./templates";
+import { loadForSending } from "./attachments";
 
 type ScheduleOpts = {
   candidateId: string;
@@ -27,8 +28,10 @@ export async function scheduleEmail({ candidateId, template, sendAfter, extraVar
   if (missing.length > 0) {
     throw new Error(`"${t.name}" can't be sent yet: nothing to fill ${missing.map((m) => `{{${m}}}`).join(", ")}`);
   }
+  const files = await db.templateAttachment.findMany({ where: { roleId: c.roleId, templateKey: template }, orderBy: { createdAt: "asc" } });
   return db.emailLog.create({
     data: {
+      attachmentsJson: files.length ? JSON.stringify(files.map((f) => ({ id: f.id, fileName: f.fileName }))) : null,
       candidateId,
       template,
       toAddress: c.email,
@@ -52,7 +55,8 @@ async function dispatch(id: string) {
     return;
   }
   try {
-    await adapter.send({ from: e.fromAddress, to: e.toAddress, subject: e.subject, body: e.body });
+    const attachments = await loadForSending(e.attachmentsJson);
+    await adapter.send({ from: e.fromAddress, to: e.toAddress, subject: e.subject, body: e.body, attachments });
     await db.emailLog.update({ where: { id }, data: { status: "sent", sentAt: new Date() } });
   } catch (err) {
     await db.emailLog.update({ where: { id }, data: { status: "failed", error: String(err) } });

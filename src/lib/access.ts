@@ -113,4 +113,17 @@ export function scoreVisibility(
   return "progress_only";
 }
 
+/**
+ * A candidate's emails for this job (both directions, including interview invites): Kat, the hiring
+ * manager, and the interviewers on the candidate's panel (Round 1 or Round 2). Never other jobs' emails.
+ */
+export const canSeeCorrespondence = (v: Viewer, c: { roleId: string; assignments: AssignmentLite[]; anonymisedAt?: Date | null }) =>
+  !c.anonymisedAt && (isJobManager(v, c.roleId) || c.assignments.some((a) => a.userId === v.id && a.stage.startsWith("round") && !a.conflictFlaggedAt));
+
+/**
+ * Calendar tab: Kat and hiring managers (who organise interviews) see every colleague's calendar,
+ * with Private entries hidden; everyone else sees only their own.
+ */
+export const canSeeStaffCalendar = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
+
 export const canReleaseScores = (v: Viewer, jobId: string) => isJobManager(v, jobId);

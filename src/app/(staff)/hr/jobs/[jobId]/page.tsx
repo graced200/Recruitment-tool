@@ -13,8 +13,9 @@ import { SLOT_LABEL } from "@/lib/screening";
 import { ActionForm } from "../../../ActionForm";
 import {
   createTemplateAction, criteriaAction, deleteTemplateAction, detailsAction, fixedSettingsAction, hiringManagerAction,
-  removeJobAction, stagesAction, statusDatesAction, templateAction,
+  removeJobAction, stagesAction, statusDatesAction, templateAction, addAttachmentAction, removeAttachmentAction,
 } from "../../actions";
+import { ALLOWED_EXTENSIONS, formatSize } from "@/lib/mail/attachments";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export default async function JobSettings({ params }: { params: Promise<{ jobId:
   const settings = parseSettings(cycle.settingsJson);
   const questions = JSON.parse(job.questionsJson) as WrittenQuestion[];
   const templates = parseTemplates(job.templatesJson);
+  const files = await db.templateAttachment.findMany({ where: { roleId: jobId }, orderBy: { createdAt: "asc" } });
   const stages = parseStages(job.stagesJson);
   const criteria = parseCriteria(job.criteriaJson);
   const locked = await isJobLocked(jobId);
@@ -154,14 +156,31 @@ export default async function JobSettings({ params }: { params: Promise<{ jobId:
         </details>
         {Object.entries(templates).map(([k, t]) => (
           <details key={k} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
-            <summary style={{ cursor: "pointer", fontWeight: 500 }}>{t.name} {isBuiltIn(k) ? <span className="pill na">Sent by the tool</span> : <span className="pill neutral">Your template</span>}</summary>
+            <summary style={{ cursor: "pointer", fontWeight: 500 }}>{t.name} {isBuiltIn(k) ? <span className="pill na">Sent by the tool</span> : <span className="pill neutral">Your template</span>}{files.some((f) => f.templateKey === k) && <span className="small muted"> · {files.filter((f) => f.templateKey === k).length} file{files.filter((f) => f.templateKey === k).length === 1 ? "" : "s"} attached</span>}</summary>
             <div style={{ marginTop: 10 }}>
               <ActionForm action={templateAction.bind(null, jobId, k)} submit="Save template" secondary>
                 {!isBuiltIn(k) && <div className="field"><label>Name</label><input name="name" type="text" defaultValue={t.name} /></div>}
                 <div className="field"><label>Subject</label><input name="subject" type="text" defaultValue={t.subject} /></div>
                 <div className="field"><label>Body</label><textarea name="body" rows={8} defaultValue={t.body} /></div>
               </ActionForm>
-              {!isBuiltIn(k) && <div style={{ marginTop: 6 }}><ActionForm action={deleteTemplateAction.bind(null, jobId, k)} submit="Delete template" secondary confirm="Delete this template?" /></div>}
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed var(--line)" }}>
+                <h4 style={{ margin: "0 0 6px" }}>Attached files</h4>
+                {files.filter((f) => f.templateKey === k).length === 0 && <p className="small muted" style={{ margin: "0 0 6px" }}>None. Files added here are sent with every email from this template.</p>}
+                {files.filter((f) => f.templateKey === k).map((f) => (
+                  <div key={f.id} className="row small" style={{ gap: 10, marginBottom: 6 }}>
+                    <a href={`/hr/jobs/${jobId}/attachments/${f.id}`}>{f.fileName}</a>
+                    <span className="muted">{formatSize(f.size)} · added by {f.uploadedBy.replace(/ <.*>$/, "")}</span>
+                    <ActionForm action={removeAttachmentAction.bind(null, jobId, f.id)} submit="Remove" secondary confirm={`Remove ${f.fileName} from this template? Emails already sent keep it.`} />
+                  </div>
+                ))}
+                <ActionForm action={addAttachmentAction.bind(null, jobId, k)} submit="Attach file" secondary>
+                  <div className="field" style={{ maxWidth: 420 }}>
+                    <input name="file" type="file" accept={ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(",")} />
+                    <div className="small muted">PDF, Word, PowerPoint or Excel, up to 5MB.</div>
+                  </div>
+                </ActionForm>
+              </div>
+              {!isBuiltIn(k) && <div style={{ marginTop: 6 }}><ActionForm action={deleteTemplateAction.bind(null, jobId, k)} submit="Delete template" secondary confirm="Delete this template and its attached files?" /></div>}
             </div>
           </details>
         ))}

@@ -11,6 +11,8 @@ import { manualCheck, progressCandidate, confirmAutoRejections, recordRound2 } f
 import { assignSlot, releaseToScreener, saveScore } from "./screening";
 import { DEFAULT_CRITERIA } from "./criteria";
 import { logEmail, receiveEmail } from "./mail/inbox";
+import { addDays, availability, mondayOf, ukDate } from "./calendar";
+import { DEFAULT_LOCATION, scheduleInterview } from "./interviews";
 
 export const GC_SLUG = "graduate-consultant-2027";
 
@@ -114,7 +116,7 @@ export const DEMO_STAFF = [
 ] as const;
 
 export async function seedStaff() {
-  const users: Record<string, { id: string }> = {};
+  const users: Record<string, { id: string; name: string; email: string }> = {};
   for (const s of DEMO_STAFF) {
     users[s.key] = await db.user.create({ data: { name: s.name, email: s.email, isAdmin: s.isAdmin, canScreen: s.canScreen } });
   }
@@ -241,14 +243,23 @@ export async function seedDemoPipeline() {
   }
   await saveScore(alex, ids[6], { items: allItems("round1", 3), decision: "recommend", overallComment: "Structured approach; slow on the numbers.", submit: true });
 
-  // Round 2: one candidate, date recorded.
+  // Round 2: one candidate, scheduled with the scheduler at the first time next week when the whole
+  // panel is free (the invite goes to the candidate, calendar invites to Alex, Hana and Dana).
   await progressCandidate(kat, ids[7]);
   await assignSlot(kat, ids[7], "round2_presentation", [users.interviewer.id, users.hm.id]);
   await assignSlot(kat, ids[7], "round2_director", [users.director.id]);
-  await recordRound2(kat, ids[7], new Date(Date.now() + 7 * 24 * 3600_000));
+  const panel = [users.interviewer, users.hm, users.director].map((u) => ({ id: u.id, name: u.name, email: u.email }));
+  const nextWeek = addDays(mondayOf(ukDate(new Date())), 7);
+  const grid = await availability(panel, Array.from({ length: 5 }, (_, i) => addDays(nextWeek, i)), 90, new Date());
+  const slot = grid.flatMap((d) => d.slots).find((x) => x.clashes.length === 0);
+  if (slot) {
+    await scheduleInterview(kat, ids[7], { templateKey: "round2Invite", start: slot.start, durationMin: 90, location: DEFAULT_LOCATION.round2, inviteeIds: panel.map((p) => p.id) });
+  } else {
+    await recordRound2(kat, ids[7], new Date(Date.now() + 7 * 24 * 3600_000));
+  }
 
-  // Correspondence both ways: a reply from Amira to careers@ (filed automatically), a Round 2 invite
-  // Kat sent from Outlook and logged by hand, and an email from an unknown address waiting in the Inbox.
+  // Correspondence both ways: a reply from Amira to careers@ (filed automatically), an email Kat sent
+  // from her own mailbox and logged by hand, and an email from an unknown address waiting in the Inbox.
   await receiveEmail({
     from: "Amira Shah <amira.shah@example.com>",
     subject: "Re: Your application for Graduate Consultant",
@@ -258,8 +269,9 @@ export async function seedDemoPipeline() {
   await logEmail(kat, ids[7], {
     direction: "out",
     at: new Date(Date.now() - 2 * 24 * 3600_000),
-    subject: "Invitation: Round 2 interview at STL Partners",
-    body: "Hello,\n\nWe'd like to invite you to a Round 2 interview at our London office. The calendar invite has the date, time and address.\n\nBest wishes,\nKat",
+    stlAddress: "kat@stlpartners.test",
+    subject: "Well done on Round 1",
+    body: "Hello,\n\nJust a quick note to say well done on your first-round interview. You'll receive the final-round invite from our careers address shortly.\n\nBest wishes,\nKat",
   });
   await receiveEmail({
     from: "j.doe.applicant@example.net",

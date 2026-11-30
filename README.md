@@ -9,7 +9,7 @@ experience). Where they differ, the brief wins. Decisions on top of both are in
 ## What's built
 
 **One shared experience.** Every signed-in user gets the same layout and navigation:
-**Jobs | Candidates | Settings | Reports | HR information**. Permissions only hide what a person has no
+**Jobs | Candidates | Calendar | Settings | Reports | HR information**. Permissions only hide what a person has no
 right to see (Candidates is for admins; Reports and HR information are for Kat and hiring managers).
 
 - **Jobs:** a tile per Open, Interviewing or Closed job. Inside a job, the stage tabs come from the
@@ -23,18 +23,28 @@ right to see (Candidates is for admins; Reports and HR information are for Kat a
     rankings view. Names are hidden up to and including CV screening, except from Kat and the
     hiring manager. Kat or the hiring manager clicks Progress or Reject; rejection emails go at
     once. "Release scores now" per round.
+  - **Interview scheduling:** on a Round 2 candidate, "Schedule interview" shows what's in the chosen
+    interviewers' calendars (made up in this mockup; Private entries hidden) so the organiser can book
+    over something movable such as focus time, after checking with the person, then sends the
+    invite template to the candidate and calendar invites to the panel. Round 1 works the same way ("Schedule
+    interview", Teams invite template), and the same page shows the times the candidate would be
+    offered if left to book their own slot (self-booking arrives in phase 3). The candidate's
+    panel and the hiring manager see that job's correspondence, including who was invited.
   - **Offer:** a simple list (offer declined, or exported and moved to SafeHR).
 - **Candidates (admins only):** search everyone by name or email. One profile per person with all
   their applications across jobs (including reapplications), contact details, CVs and their correspondence
   in both directions (emails sent from careers@, replies received there, and emails logged by hand). Same email joins one profile automatically; Kat can merge profiles or split
   an application off. Each application still deletes on its own 6-month clock. Demo: Amira Shah
   (two jobs, one profile) and Ella Novak (two emails, two profiles to merge).
+- **Calendar:** week and month views of colleagues' calendars (out of office, calendar entries,
+  interviews scheduled in the tool), like Workable's work calendar. Kat and hiring managers see
+  everyone; others see their own. Made-up calendars until Microsoft 365 is connected.
 - **Settings:** personal notification settings.
 - **Reports:** pipeline per job (reached, pass rates, time per stage); equal opportunities section
   for Kat only, with small numbers suppressed.
 - **HR information:** jobs (status, closing date, latest graduation date, hiring manager, stages,
   eligibility settings, criteria, email templates), people (screening permission, invites, access),
-  the privacy notice text, the audit log (Kat), the Inbox of emails received at careers@ (Kat; simulated in this mockup), the mock outbox (Kat), and the full candidate
+  email templates with attached files (e.g. the presentation briefing), the privacy notice text, the audit log (Kat), the Inbox of emails received at careers@ (Kat; simulated in this mockup), the mock outbox (Kat), and the full candidate
   record (export, legal hold, correction, deletion).
 - **Data protection:** 6-month automatic deletion (anonymisation) with legal hold, subject access
   export, correction and erasure, separate equal opportunities storage with explicit consent.

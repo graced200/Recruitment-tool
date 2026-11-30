@@ -12,6 +12,7 @@ import { setContent } from "@/lib/content";
 import { correctCandidate, eraseOnRequest, setLegalHold } from "@/lib/retention";
 import { cancelEmail, processDueEmails, sendNow } from "@/lib/mail/queue";
 import { discardEmail, fileEmail, logEmail, receiveEmail } from "@/lib/mail/inbox";
+import { addAttachment, removeAttachment } from "@/lib/mail/attachments";
 import { ukLocalToInstant } from "@/lib/dates";
 import { isJobManager } from "@/lib/access";
 import { db } from "@/lib/db";
@@ -230,4 +231,20 @@ export async function fileEmailAction(emailId: string, _p: ActionResult, fd: For
 export async function discardEmailAction(emailId: string, _p: ActionResult): Promise<ActionResult> {
   const v = await requireViewer();
   return run(["/hr/inbox"], () => discardEmail(v, emailId), "Discarded");
+}
+
+// ---- Template attachments ----
+
+export async function addAttachmentAction(jobId: string, key: string, _p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose a file" };
+  return run([`/hr/jobs/${jobId}`], async () => {
+    await addAttachment(v, jobId, key, { fileName: file.name, data: Buffer.from(await file.arrayBuffer()) });
+  }, `Attached ${file.name}`);
+}
+
+export async function removeAttachmentAction(jobId: string, attachmentId: string, _p: ActionResult): Promise<ActionResult> {
+  const v = await requireViewer();
+  return run([`/hr/jobs/${jobId}`], () => removeAttachment(v, attachmentId), "File removed");
 }
