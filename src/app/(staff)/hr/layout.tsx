@@ -10,7 +10,7 @@ export default async function HrLayout({ children }: { children: React.ReactNode
     { href: "/hr", label: "Jobs" },
     { href: "/hr/people", label: "People" },
     { href: "/hr/content", label: "Privacy notice" },
-    ...(canSeeAuditLog(v) ? [{ href: "/hr/audit", label: "Audit log" }, { href: "/hr/outbox", label: "Outbox (mock)" }] : []),
+    ...(canSeeAuditLog(v) ? [{ href: "/hr/audit", label: "Audit log" }, { href: "/hr/inbox", label: "Inbox" }, { href: "/hr/outbox", label: "Outbox (mock)" }] : []),
   ];
   return (
     <div className="wrap">

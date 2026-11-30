@@ -7,9 +7,13 @@ export const BUILT_IN_KEYS = [
   "prescreenRejection",
   "cvRejection",
   "round1Invite",
+  // Round 1 scheduled by the organiser instead of self-booking (Kat, 30 Nov 2026).
+  "round1ScheduledInvite",
   "round1Reminder",
   "round1Rejection",
-  // No Round 2 invite: Round 2 is in person and Kat schedules and invites outside the tool.
+  // Round 2 is in person: the organiser picks a time using the panel's calendar availability and
+  // the tool sends this invite (Kat, 30 Nov 2026; replaces "no Round 2 invite template").
+  "round2Invite",
   "round2Rejection",
 ] as const;
 
@@ -31,10 +35,32 @@ export const PLACEHOLDERS: { key: string; description: string }[] = [
   { key: "format", description: "Interview format, e.g. Microsoft Teams" },
   { key: "bookingLink", description: "Candidate's private Round 1 booking link" },
   { key: "interviewers", description: "Interviewers' names" },
+  { key: "duration", description: "Interview length, e.g. 1 hour 30 minutes" },
+  { key: "location", description: "Where the interview takes place" },
   { key: "feedback", description: "Kat's feedback (Round 2 rejection)" },
 ];
 
 const SIGN_OFF = "Best wishes,\n\nThe STL Partners recruitment team";
+
+const KAT_SIGN_OFF = "Kind regards\n\nKat Isles\n\nHead of HR, STL Partners";
+
+/** The body of Kat's first stage invite after the opening paragraph. */
+const ROUND1_DETAILS = (location: string) => `Key things to know:
+
+Location: ${location}
+If you have not used Teams before, we would recommend trying to log in at least 10 minutes beforehand to ensure the platform works.
+
+Format (1 hour interview):
+Short CV/motivation interview followed by a case study interview.
+
+Preparation:
+The case study interview will be a typical consulting case study, similar examples can easily be found online.  Please do try practice these as it will put you in a much better position!
+
+If you could confirm your attendance ASAP, that would be great and if you have any further questions please do not hesitate to get in touch.
+
+If you require any reasonable adjustments to be made during the interview process due to disability please let us know in advance.
+
+${KAT_SIGN_OFF}`;
 
 // The pre-screen rejection wording should match the careers demo, signed from STL Partners.
 // The demo wasn't supplied, so this is placeholder wording to be replaced.
@@ -54,10 +80,27 @@ export const DEFAULT_TEMPLATES: Record<BuiltInKey, EmailTemplate> = {
     subject: "Your application for {{roleTitle}} at STL Partners",
     body: `Dear {{firstName}},\n\nThank you for applying for the {{roleTitle}} role at STL Partners. After careful review of your CV and written answers, we will not be inviting you to interview on this occasion.\n\nWe wish you every success in your search.\n\n${SIGN_OFF}`,
   },
+  // Kat's first stage invite for Graduate Consultant (30 Nov 2026), in two versions: one with the
+  // time the organiser booked, and one with the candidate's booking link for self-booking (phase 3).
   round1Invite: {
-    name: "Round 1 invite with booking link",
-    subject: "Interview invitation: {{roleTitle}} at STL Partners",
-    body: `Dear {{firstName}},\n\nWe would like to invite you to a first-round interview for the {{roleTitle}} role. The interview is a 1-hour case study on {{format}}.\n\nPlease book a time within 3 days using your private link:\n\n{{bookingLink}}\n\nDo you need any reasonable adjustments to accommodate a disability? If so, please reply to this email and let us know, so your interviewers can prepare.\n\n${SIGN_OFF}`,
+    name: "Round 1 invite with booking link (self-booking)",
+    subject: "First stage interview: {{roleTitle}} at STL Partners",
+    body: `Hi {{firstName}}
+
+We are delighted to invite you to a first stage interview, which will be conducted remotely using Teams. Please choose a time that suits you using your private booking link:
+
+{{bookingLink}}
+
+${ROUND1_DETAILS("Microsoft Teams (the link will be in your calendar invite once you've booked)")}`,
+  },
+  round1ScheduledInvite: {
+    name: "Round 1 interview invite (scheduled by us)",
+    subject: "First stage interview: {{roleTitle}} at STL Partners",
+    body: `Hi {{firstName}}
+
+We are delighted to invite you to a first stage interview on {{interviewDate}} at {{interviewTime}} (UK time). Please find details below, which will be conducted remotely using Teams.
+
+${ROUND1_DETAILS("{{location}}")}`,
   },
   round1Reminder: {
     name: "Round 1 booking reminder",
@@ -68,6 +111,51 @@ export const DEFAULT_TEMPLATES: Record<BuiltInKey, EmailTemplate> = {
     name: "Round 1 rejection",
     subject: "Your application for {{roleTitle}} at STL Partners",
     body: `Dear {{firstName}},\n\nThank you for interviewing for the {{roleTitle}} role. Unfortunately, we will not be progressing your application on this occasion.\n\n${SIGN_OFF}`,
+  },
+  // Kat's final stage invite for Graduate Consultant (30 Nov 2026). The date and time lines are added
+  // so the scheduler can fill them in; the address is the scheduler's Location field.
+  round2Invite: {
+    name: "Round 2 interview invite (final stage)",
+    subject: "Final stage interview: {{roleTitle}} at STL Partners",
+    body: `Hi {{firstName}}
+
+Thank you for your time in Round 1. Congratulations we are delighted to inform you that we wish to invite you to a final stage interview.
+
+Key things to know:
+
+Date and time:
+
+{{interviewDate}} at {{interviewTime}} (UK time)
+
+Location:
+
+We would love to meet you in person at our offices. Our address is: {{location}}. Please do let us know if this will not be possible and we can add a Microsoft Teams link
+
+Format (1.5 hour interview):
+
+Presentation interview (45 mins)
+
+Meet HR (15 mins)
+
+CV interview: motivation and competencies (30 mins)
+
+Preparation:
+
+The presentation task briefing can be found attached.
+
+Please can you also bring your original right to work in the UK documentation with you to the interview and a photocopy will be taken.
+
+We look forward to meeting you! Just so you know, we generally have a smart casual dress code in the office. You don't need to worry about wearing a suit, blazer, tie, etc. It's up to you!
+
+We also cover travel expenses to and from the interview.
+
+If you could confirm your attendance ASAP, that would be great, and if you have any further questions, please do not hesitate to get in touch.
+
+Kind regards
+
+Kat Isles
+
+Head of HR, STL Partners`,
   },
   round2Rejection: {
     name: "Round 2 rejection with feedback",

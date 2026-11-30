@@ -11,6 +11,9 @@ import { inviteUser, setActive, setCanScreen } from "@/lib/staff";
 import { setContent } from "@/lib/content";
 import { correctCandidate, eraseOnRequest, setLegalHold } from "@/lib/retention";
 import { cancelEmail, processDueEmails, sendNow } from "@/lib/mail/queue";
+import { discardEmail, fileEmail, logEmail, receiveEmail } from "@/lib/mail/inbox";
+import { addAttachment, removeAttachment } from "@/lib/mail/attachments";
+import { ukLocalToInstant } from "@/lib/dates";
 import { isJobManager } from "@/lib/access";
 import { db } from "@/lib/db";
 import { parseCriteria } from "@/lib/criteria";
@@ -196,4 +199,52 @@ export async function runWorkerAction(_p: ActionResult): Promise<ActionResult> {
   const v = await requireViewer();
   if (!v.isAdmin) return { error: "Not allowed" };
   return run(["/hr/outbox"], () => processDueEmails(), "Done");
+}
+
+// ---- Received and logged emails ----
+
+export async function logEmailAction(candidateId: string, _p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  const direction = s(fd, "direction") === "in" ? "in" : "out";
+  if (!s(fd, "date") || !s(fd, "time")) return { error: "Give the date and time" };
+  return run([`/hr/candidates/${candidateId}`, "/candidates"], () => logEmail(v, candidateId, {
+    direction, at: ukLocalToInstant(s(fd, "date"), s(fd, "time")), subject: s(fd, "subject"), body: s(fd, "body"), stlAddress: s(fd, "stlAddress"),
+  }), "Email logged");
+}
+
+export async function receiveEmailAction(_p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  if (!v.isAdmin) return { error: "Not allowed" };
+  let filed = false;
+  const r = await run(["/hr/inbox", "/candidates"], async () => {
+    filed = !!(await receiveEmail({ from: s(fd, "from"), subject: s(fd, "subject"), body: s(fd, "body") })).candidateId;
+  }, "");
+  return r?.error ? r : { ok: filed ? "Received and filed with the candidate" : "Received: no application uses that address, so it's waiting below to be filed" };
+}
+
+export async function fileEmailAction(emailId: string, _p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  if (!s(fd, "candidateId")) return { error: "Choose an application" };
+  return run(["/hr/inbox", "/candidates"], () => fileEmail(v, emailId, s(fd, "candidateId")), "Filed");
+}
+
+export async function discardEmailAction(emailId: string, _p: ActionResult): Promise<ActionResult> {
+  const v = await requireViewer();
+  return run(["/hr/inbox"], () => discardEmail(v, emailId), "Discarded");
+}
+
+// ---- Template attachments ----
+
+export async function addAttachmentAction(jobId: string, key: string, _p: ActionResult, fd: FormData): Promise<ActionResult> {
+  const v = await requireViewer();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose a file" };
+  return run([`/hr/jobs/${jobId}`], async () => {
+    await addAttachment(v, jobId, key, { fileName: file.name, data: Buffer.from(await file.arrayBuffer()) });
+  }, `Attached ${file.name}`);
+}
+
+export async function removeAttachmentAction(jobId: string, attachmentId: string, _p: ActionResult): Promise<ActionResult> {
+  const v = await requireViewer();
+  return run([`/hr/jobs/${jobId}`], () => removeAttachment(v, attachmentId), "File removed");
 }

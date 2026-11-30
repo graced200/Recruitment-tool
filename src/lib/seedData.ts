@@ -10,6 +10,9 @@ import { loadViewer } from "./auth/current";
 import { manualCheck, progressCandidate, confirmAutoRejections, recordRound2 } from "./pipeline";
 import { assignSlot, releaseToScreener, saveScore } from "./screening";
 import { DEFAULT_CRITERIA } from "./criteria";
+import { logEmail, receiveEmail } from "./mail/inbox";
+import { addDays, availability, mondayOf, ukDate } from "./calendar";
+import { DEFAULT_LOCATION, scheduleInterview } from "./interviews";
 
 export const GC_SLUG = "graduate-consultant-2027";
 
@@ -113,7 +116,7 @@ export const DEMO_STAFF = [
 ] as const;
 
 export async function seedStaff() {
-  const users: Record<string, { id: string }> = {};
+  const users: Record<string, { id: string; name: string; email: string }> = {};
   for (const s of DEMO_STAFF) {
     users[s.key] = await db.user.create({ data: { name: s.name, email: s.email, isAdmin: s.isAdmin, canScreen: s.canScreen } });
   }
@@ -155,11 +158,11 @@ export const DEMO_CANDIDATES = {
     startMonth: "2027-03", eo: { gender: "Woman", disability: "No" }, eoConsent: true,
   }),
   reject: demoApplication({
-    firstName: "Tom", lastName: "Reed", email: "tom.reed@example.com",
+    firstName: "Tom", lastName: "Reed", email: "tom.reed@example.com", phone: "07700 900124",
     fdUniversity: "University of Manchester", fdSubject: "History", fdGrade: "2:2", fdStatus: "achieved", startMonth: "2027-09",
   }),
   review: demoApplication({
-    firstName: "Camille", lastName: "Durand", email: "camille.durand@example.com",
+    firstName: "Camille", lastName: "Durand", email: "camille.durand@example.com", phone: "07700 900125",
     fdUniversity: "Sciences Po", fdCountry: "France", fdSubject: "Political Science",
     fdGrade: "International", fdInternationalGrade: "15.2/20", fdStatus: "achieved", needsSponsorship: "yes",
   }),
@@ -186,9 +189,9 @@ export async function seedDemoPipeline() {
   const users = await seedStaff();
   const gc = await seedGraduateConsultantRole({ hiringManagerId: users.hm.id });
   // A second job with its own pipeline, where Jo (an interviewer on Graduate Consultant) is the hiring manager.
-  await seedJob({
+  const research = await seedJob({
     slug: "research-analyst-2027", title: "Research Analyst", location: "London", salaryText: "£38,000",
-    status: "Interviewing", kickOffDate: "2026-10-01", closeDate: "2026-11-01", hiringManagerId: users.interviewer2.id,
+    status: "Open", kickOffDate: "2026-10-01", closeDate: "2026-11-01", hiringManagerId: users.interviewer2.id,
     stages: [
       { key: "all", name: "All", kind: "all" },
       { key: "prescreen", name: "Pre-screening", kind: "prescreen" },
@@ -198,6 +201,16 @@ export async function seedDemoPipeline() {
       { key: "offer", name: "Offer", kind: "offer" },
     ],
   });
+
+  // Candidate profiles: two people applied to Research Analyst before applying to Graduate Consultant.
+  // Amira used the same email (different capitals), so her applications join one profile automatically;
+  // Ella used another email, so she has two profiles until Kat merges them.
+  const raAt = new Date("2026-10-20T10:00:00Z");
+  const amiraRa = { ...DEMO_CANDIDATES.pass, email: "Amira.Shah@example.com" };
+  await submitApplication("research-analyst-2027", amiraRa, { fileName: "Amira-Shah-CV.pdf", data: demoCv(amiraRa) }, raAt);
+  const ellaRa = demoApplication({ firstName: "Ella", lastName: "Novak", email: "ella.n@example.org", fdUniversity: "University of Edinburgh", phone: "07700 900230" });
+  await submitApplication("research-analyst-2027", ellaRa, { fileName: "Ella-Novak-CV.pdf", data: demoCv(ellaRa) }, new Date(raAt.getTime() + 3600_000));
+  await db.role.update({ where: { id: research.id }, data: { status: "Interviewing" } });
 
   const t0 = new Date(Date.now() - 12 * 24 * 3600_000); // applications arrived about two weeks ago
   await seedDemoCandidates(t0);
@@ -230,11 +243,42 @@ export async function seedDemoPipeline() {
   }
   await saveScore(alex, ids[6], { items: allItems("round1", 3), decision: "recommend", overallComment: "Structured approach; slow on the numbers.", submit: true });
 
-  // Round 2: one candidate, date recorded.
+  // Round 2: one candidate, scheduled with the scheduler at the first time next week when the whole
+  // panel is free (the invite goes to the candidate, calendar invites to Alex, Hana and Dana).
   await progressCandidate(kat, ids[7]);
   await assignSlot(kat, ids[7], "round2_presentation", [users.interviewer.id, users.hm.id]);
   await assignSlot(kat, ids[7], "round2_director", [users.director.id]);
-  await recordRound2(kat, ids[7], new Date(Date.now() + 7 * 24 * 3600_000));
+  const panel = [users.interviewer, users.hm, users.director].map((u) => ({ id: u.id, name: u.name, email: u.email }));
+  const nextWeek = addDays(mondayOf(ukDate(new Date())), 7);
+  const grid = await availability(panel, Array.from({ length: 5 }, (_, i) => addDays(nextWeek, i)), 90, new Date());
+  const slot = grid.flatMap((d) => d.slots).find((x) => x.clashes.length === 0);
+  if (slot) {
+    await scheduleInterview(kat, ids[7], { templateKey: "round2Invite", start: slot.start, durationMin: 90, location: DEFAULT_LOCATION.round2, inviteeIds: panel.map((p) => p.id) });
+  } else {
+    await recordRound2(kat, ids[7], new Date(Date.now() + 7 * 24 * 3600_000));
+  }
+
+  // Correspondence both ways: a reply from Amira to careers@ (filed automatically), an email Kat sent
+  // from her own mailbox and logged by hand, and an email from an unknown address waiting in the Inbox.
+  await receiveEmail({
+    from: "Amira Shah <amira.shah@example.com>",
+    subject: "Re: Your application for Graduate Consultant",
+    body: "Hello,\n\nThank you for confirming my application. Could you let me know roughly when I'll hear about the next stage?\n\nKind regards,\nAmira",
+    receivedAt: new Date(Date.now() + 60_000), // after the confirmation, which is sent when the demo data loads
+  });
+  await logEmail(kat, ids[7], {
+    direction: "out",
+    at: new Date(Date.now() - 2 * 24 * 3600_000),
+    stlAddress: "kat@stlpartners.test",
+    subject: "Well done on Round 1",
+    body: "Hello,\n\nJust a quick note to say well done on your first-round interview. You'll receive the final-round invite from our careers address shortly.\n\nBest wishes,\nKat",
+  });
+  await receiveEmail({
+    from: "j.doe.applicant@example.net",
+    subject: "Question about the graduate scheme",
+    body: "Hi, I applied last week from my university address. Is my application still being considered?",
+    receivedAt: new Date(Date.now() - 24 * 3600_000),
+  });
 
   void confirmAutoRejections; // Tom Reed is left pending, for the daily confirmation demo.
   return { users, gc };

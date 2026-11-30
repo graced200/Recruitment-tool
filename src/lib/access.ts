@@ -26,6 +26,11 @@ export const isJobManager = (v: Viewer, jobId: string) => v.isAdmin || v.managed
 // ---- Top-level tabs ----
 export const canSeeReports = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
 export const canSeeHrInformation = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
+/**
+ * Candidates: search everyone by name and see their profile across jobs. Admins only, because a
+ * name search would get round blind scoring (names hidden up to and including CV screening).
+ */
+export const canSeeCandidates = (v: Viewer) => v.isAdmin;
 
 // ---- Kat-only ----
 export const canSeeEqualOpportunities = (v: Viewer) => v.isAdmin;
@@ -107,5 +112,18 @@ export function scoreVisibility(
   if (assigned) return candidate.scores.some((s) => s.userId === v.id && s.submittedAt) ? "all" : "own";
   return "progress_only";
 }
+
+/**
+ * A candidate's emails for this job (both directions, including interview invites): Kat, the hiring
+ * manager, and the interviewers on the candidate's panel (Round 1 or Round 2). Never other jobs' emails.
+ */
+export const canSeeCorrespondence = (v: Viewer, c: { roleId: string; assignments: AssignmentLite[]; anonymisedAt?: Date | null }) =>
+  !c.anonymisedAt && (isJobManager(v, c.roleId) || c.assignments.some((a) => a.userId === v.id && a.stage.startsWith("round") && !a.conflictFlaggedAt));
+
+/**
+ * Calendar tab: Kat and hiring managers (who organise interviews) see every colleague's calendar,
+ * with Private entries hidden; everyone else sees only their own.
+ */
+export const canSeeStaffCalendar = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
 
 export const canReleaseScores = (v: Viewer, jobId: string) => isJobManager(v, jobId);

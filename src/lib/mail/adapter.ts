@@ -2,7 +2,8 @@
 // adapter (phase 5) sends as the careers mailbox only.
 import { db } from "../db";
 
-export type OutgoingEmail = { from: string; to: string; subject: string; body: string };
+export type OutgoingAttachment = { fileName: string; mimeType: string; data: Buffer };
+export type OutgoingEmail = { from: string; to: string; subject: string; body: string; attachments?: OutgoingAttachment[] };
 
 export interface MailAdapter {
   readonly name: string;
@@ -16,7 +17,10 @@ export const mockMailAdapter: MailAdapter = {
   external: false,
   async send(email) {
     await db.mockMailbox.create({
-      data: { fromAddress: email.from, toAddress: email.to, subject: email.subject, body: email.body },
+      data: {
+        fromAddress: email.from, toAddress: email.to, subject: email.subject, body: email.body,
+        attachmentsJson: email.attachments?.length ? JSON.stringify(email.attachments.map((a) => a.fileName)) : null,
+      },
     });
   },
 };

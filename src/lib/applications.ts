@@ -9,6 +9,7 @@ import { CV_MAX_BYTES } from "./formOptions";
 import { prepareRedaction } from "./screening";
 import { detectCvType, MIME, storeEncrypted } from "./storage";
 import { parseStages } from "./stages";
+import { emailKey, personForEmail } from "./people";
 
 /** Where the automatic pre-screen puts a new application. Nobody is rejected without a person confirming it. */
 export function prescreenStateFor(o: Outcome): string {
@@ -92,11 +93,15 @@ export async function submitApplication(slug: string, raw: unknown, cv: CvUpload
 
   const candidate = await db.$transaction(async (tx) => {
     const last = await tx.candidate.findFirst({ where: { roleId: ctx.role.id }, orderBy: { number: "desc" }, select: { number: true } });
+    // Same email as an earlier application (any job) → same candidate profile.
+    const personId = await personForEmail(tx, d.email);
     return tx.candidate.create({
       data: {
         roleId: ctx.role.id,
         cycleId: ctx.cycle.id,
         number: (last?.number ?? 0) + 1,
+        personId,
+        emailKey: emailKey(d.email),
         stage: prescreenStage,
         outcome: "active",
         stageEnteredAt: now,

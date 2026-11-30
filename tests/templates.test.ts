@@ -30,8 +30,9 @@ describe("Email templates", () => {
     await expect(createTemplate(roleId, { name: "x", subject: "Hi {{nickname}}", body: "x" }, "Kat")).rejects.toThrow(/Unknown placeholder/);
   });
 
-  it("has no built-in Round 2 invite (Kat invites to Round 2 outside the tool)", () => {
-    expect(parseTemplates("{}").round2Invite).toBeUndefined();
+  it("has a built-in Round 2 invite with the interview details (sent by the Round 2 scheduler)", () => {
+    const t = parseTemplates("{}").round2Invite;
+    expect(t.body).toMatch(/\{\{interviewDate\}\} at \{\{interviewTime\}\}[\s\S]*Our address is: \{\{location\}\}/);
   });
 
   it("fills date, time, format and interviewers in a template", () => {

@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { db } from "../db";
-import { canSeeHrInformation, canSeeReports, isJobManager, type Viewer } from "../access";
+import { canSeeCandidates, canSeeHrInformation, canSeeReports, isJobManager, type Viewer } from "../access";
 import { SESSION_COOKIE, verifySession } from "./session";
 
 export async function loadViewer(userId: string): Promise<Viewer | null> {
@@ -31,6 +31,12 @@ export async function requireHrInformation(): Promise<Viewer> {
 export async function requireReports(): Promise<Viewer> {
   const v = await requireViewer();
   if (!canSeeReports(v)) notFound();
+  return v;
+}
+
+export async function requireCandidates(): Promise<Viewer> {
+  const v = await requireViewer();
+  if (!canSeeCandidates(v)) notFound();
   return v;
 }
 

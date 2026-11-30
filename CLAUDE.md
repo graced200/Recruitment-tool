@@ -27,8 +27,15 @@ decision in `DECISIONS.md`.
 
 ## Key points from scoping
 
-- **One shared experience.** Same tabs for everyone (Jobs | Settings | Reports | HR information);
-  permissions decide what appears inside them. All permission rules live in `src/lib/access.ts`.
+- **One shared experience.** Same tabs for everyone (Jobs | Candidates | Calendar | Settings | Reports |
+  HR information); permissions decide what appears inside them. All permission rules live in
+  `src/lib/access.ts`. Candidates (admin-only profiles across jobs, `src/lib/people.ts`) was added
+  after the brief; see `DECISIONS.md`.
+- **Netlify test site and the schema:** the `Person` table and `Candidate.personId`/`emailKey` were
+  added for Candidates, and `EmailLog` gained `direction`, `source`, `loggedBy` and an optional
+  `candidateId` for received and logged emails (`src/lib/mail/inbox.ts`), plus `kind`, `stage`,
+  `interviewAt`, `durationMin` and `invitedJson` for interview invites. The Neon database needs `prisma db push` before deploying this change;
+  existing applications are linked to profiles automatically the first time the Candidates tab loads.
 - **Roles:** Kat (HR admin), one hiring manager per job (Kat's backup for that job, except equal
   opportunities data, the audit log and legal holds), screeners (need Kat's "permission to
   screen"), interviewers, and all other staff. One person can hold several roles.
@@ -38,9 +45,16 @@ decision in `DECISIONS.md`.
 - **Pre-screen:** failures wait in "Pending auto-rejection" for Kat's daily confirmation; unlisted
   universities and unclear grades are held for review, never auto-rejected; a masters graded Pass
   is rejected; the manual check is a required step before CV screening.
-- **Round 1:** candidates will book their own slot (phase 3) with at least 2 working days' notice.
-- **Round 2 is in person.** Kat sends the invites and schedules it outside the tool, then records
-  the date and time in the tool. There is no Round 2 invite template.
+- **Round 1:** the organiser can schedule it like Round 2 (seeing calendars, booking over focus time),
+  or candidates book their own slot (phase 3) with at least 2 working days' notice, offered only
+  times when their whole panel is free (`round1Offer` in `src/lib/interviews.ts`).
+- **Round 2 is in person.** The organiser (Kat or the hiring manager) schedules it in the tool using
+  the panel's calendars (the organiser sees entry subjects, except Private ones, and can book over
+  movable ones like focus time after checking) and sends the "Round 2 interview invite" template (or one of Kat's
+  own); interviewers get a calendar invite (`src/lib/interviews.ts`, `src/lib/calendar.ts`; mock
+  calendars until Microsoft 365). This replaced the brief's "outside the tool"; see `DECISIONS.md`.
+- **Who sees emails:** Kat, the hiring manager and the candidate's interview panel see that job's
+  correspondence (`canSeeCorrespondence` in `src/lib/access.ts`).
 - **Emails** all come from careers@stlpartners.com. In this mockup they go to a mock outbox
   (HR information › Outbox), never to real people.
 - **Data protection:** 6-month deletion by anonymisation, legal hold, subject access export,
@@ -67,9 +81,11 @@ decision in `DECISIONS.md`.
 ## What's next
 
 - **Phase 3:** Round 1 self-booking (private link, Outlook free/busy, Teams invite, booking
-  reminder, "Withdrawn – no response"), and filing candidate replies to careers@, including
-  adjustments.
-- **Phase 5:** Microsoft 365 sign-in (Entra) and mail, UK hosting, backups.
+  reminder, "Withdrawn – no response"), and spotting the adjustments reply. Filing received emails
+  against candidates is already built (`src/lib/mail/inbox.ts`, HR information › Inbox); it waits
+  on the careers@ mailbox connection to receive real email.
+- **Phase 5:** Microsoft 365 sign-in (Entra) and mail (sending from careers@ and receiving into the
+  tool: all candidate email goes through careers@ and is held in the tool), UK hosting, backups.
 
 ## Working on it
 

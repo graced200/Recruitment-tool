@@ -44,7 +44,7 @@ export async function exportCandidate(v: Viewer, candidateId: string) {
         criterion: criteria[s.stage]?.find((cr) => cr.id === i.criterionId)?.name ?? i.criterionId, score: i.value, comment: i.comment,
       })),
     })),
-    emails: c.emails.map((e) => ({ subject: e.subject, body: e.body, to: e.toAddress, from: e.fromAddress, status: e.status, sentAt: e.sentAt, cancelledAt: e.cancelledAt })),
+    emails: c.emails.map((e) => ({ direction: e.direction === "in" ? "received" : "sent", subject: e.subject, body: e.body, to: e.toAddress, from: e.fromAddress, status: e.status, sentAt: e.sentAt, cancelledAt: e.cancelledAt })),
     equalOpportunities: eo ? JSON.parse(eo.answersJson) : undefined,
     activity: c.audit.map((a) => ({ at: a.at, who: a.actor, what: a.action, detail: a.detail })),
   };

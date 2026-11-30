@@ -28,6 +28,7 @@ model Role {
   cycles          Cycle[]
   candidates      Candidate[]
   releases        ScoreRelease[]
+  attachments     TemplateAttachment[]
 }
 
 model Cycle {
@@ -60,6 +61,16 @@ model User {
   scores           Score[]
 }
 
+// One person's profile, grouping their applications across jobs (Candidates tab).
+// Holds no personal details itself: name, contact details, CV and emails stay on each
+// application, so each application's 6-month deletion works as before.
+model Person {
+  id           String      @id @default(cuid())
+  createdAt    DateTime    @default(now())
+  applications Candidate[]
+}
+
+// "Candidate" is one application to one job.
 model Candidate {
   id                  String   @id @default(cuid())
   roleId              String
@@ -67,6 +78,9 @@ model Candidate {
   cycleId             String
   cycle               Cycle    @relation(fields: [cycleId], references: [id])
   number              Int // per job, for "Candidate 014"
+  personId            String? // the profile this application belongs to; cleared on deletion
+  person              Person?  @relation(fields: [personId], references: [id])
+  emailKey            String   @default("") // lower-cased email, for matching applications to a profile
 
   stage               String // key of the job's current stage
   outcome             String // active | rejected | withdrawn | withdrawn_no_response | on_hold | offer_declined | hired
@@ -121,6 +135,8 @@ model Candidate {
   history             StageHistory[]
 
   @@unique([roleId, number])
+  @@index([personId])
+  @@index([emailKey])
 }
 
 model StageHistory {
@@ -207,9 +223,21 @@ model Content {
 }
 
 model EmailLog {
-  id          String    @id @default(cuid())
-  candidateId String
-  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  id          String     @id @default(cuid())
+  // Empty only for a received email that matched no candidate (waiting in HR information › Inbox).
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id])
+  direction   String     @default("out") // out (STL to candidate) | in (candidate to STL)
+  source      String     @default("tool") // tool (sent by the tool) | mailbox (received at careers@) | logged (recorded by hand)
+  loggedBy    String?
+  // Interview invites: which round, when, how long, and the staff invited ([{ name, email }]).
+  kind        String? // interview_invite
+  stage       String?
+  interviewAt DateTime?
+  durationMin Int?
+  invitedJson String?
+  // Files sent with the email: [{ id, fileName }] (names kept even if the file is later removed).
+  attachmentsJson String?
   template    String
   toAddress   String
   fromAddress String
@@ -222,6 +250,8 @@ model EmailLog {
   cancelledBy String?
   error       String?
   createdAt   DateTime  @default(now())
+
+  @@index([candidateId])
 }
 
 // Encrypted file bytes, for hosts with no persistent disk (STORAGE_DRIVER=db).
@@ -232,12 +262,30 @@ model StoredFile {
 }
 
 model MockMailbox {
+  id              String   @id @default(cuid())
+  fromAddress     String
+  toAddress       String
+  subject         String
+  body            String
+  attachmentsJson String? // file names only
+  sentAt          DateTime @default(now())
+}
+
+// Files attached to a job's email template (e.g. the presentation task briefing), sent with every
+// email from that template. Stored encrypted like CVs.
+model TemplateAttachment {
   id          String   @id @default(cuid())
-  fromAddress String
-  toAddress   String
-  subject     String
-  body        String
-  sentAt      DateTime @default(now())
+  roleId      String
+  role        Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  templateKey String
+  fileName    String
+  mimeType    String
+  size        Int
+  storageKey  String
+  uploadedBy  String
+  createdAt   DateTime @default(now())
+
+  @@index([roleId, templateKey])
 }
 
 model AuditLog {
