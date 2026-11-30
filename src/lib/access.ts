@@ -26,6 +26,11 @@ export const isJobManager = (v: Viewer, jobId: string) => v.isAdmin || v.managed
 // ---- Top-level tabs ----
 export const canSeeReports = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
 export const canSeeHrInformation = (v: Viewer) => v.isAdmin || v.managedJobIds.length > 0;
+/**
+ * Candidates: search everyone by name and see their profile across jobs. Admins only, because a
+ * name search would get round blind scoring (names hidden up to and including CV screening).
+ */
+export const canSeeCandidates = (v: Viewer) => v.isAdmin;
 
 // ---- Kat-only ----
 export const canSeeEqualOpportunities = (v: Viewer) => v.isAdmin;

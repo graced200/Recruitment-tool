@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 
-const CANDIDATE_TABLES = ["auditLog", "emailLog", "mockMailbox", "score", "assignment", "stageHistory", "document", "candidate", "equalOpportunities"] as const;
+const CANDIDATE_TABLES = ["auditLog", "emailLog", "mockMailbox", "score", "assignment", "stageHistory", "document", "candidate", "person", "equalOpportunities"] as const;
 const ALL_TABLES = [...CANDIDATE_TABLES, "storedFile", "scoreRelease", "content", "cycle", "role", "user"] as const;
 
 async function wipe(tables: readonly string[]) {

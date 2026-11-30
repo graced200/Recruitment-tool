@@ -4,12 +4,16 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { loadViewer } from "@/lib/auth/current";
 import {
-  canOpenApplication, canSeeAuditLog, canSeeCandidateRows, canSeeEqualOpportunities, canSeeHrInformation, canSeeReports, showName, type Viewer,
+  canOpenApplication, canSeeAuditLog, canSeeCandidateRows, canSeeCandidates, canSeeEqualOpportunities, canSeeHrInformation, canSeeReports, showName, type Viewer,
 } from "@/lib/access";
+import { listProfiles, mergePeople, splitApplication } from "@/lib/people";
+import { submitApplication } from "@/lib/applications";
+import { DEMO_CANDIDATES, demoCv } from "@/lib/seedData";
 import { seedDemoPipeline, DEFAULT_ROUND1_ITEMS } from "./fixtures";
 import { flagConflict, rankings, releaseScores, reopenScore, saveScore } from "@/lib/screening";
 import { progressCandidate, rejectCandidate, setCandidateOutcome } from "@/lib/pipeline";
-import { anonymiseCandidate, runRetention, setLegalHold } from "@/lib/retention";
+import { anonymiseCandidate, deleteOldUnfiledEmails, runRetention, setLegalHold } from "@/lib/retention";
+import { discardEmail, fileEmail, logEmail, receiveEmail } from "@/lib/mail/inbox";
 import { exportCandidate } from "@/lib/exportCandidate";
 import { runReminders } from "@/lib/reminders";
 import { parseStages } from "@/lib/stages";
@@ -253,6 +257,117 @@ describe("Data protection", () => {
     const id = cvIds[4];
     await anonymiseCandidate(id, "test", "Kat");
     expect(await db.auditLog.count({ where: { candidateId: id } })).toBe(0);
+  });
+});
+
+describe("Correspondence both ways", () => {
+  const amiraApps = () => db.candidate.findMany({ where: { emailKey: "amira.shah@example.com" }, include: { role: true } });
+
+  it("an email to careers@ from an applicant's address is filed with their application", async () => {
+    const apps = await amiraApps();
+    const ra = apps.find((a) => a.role.title === "Research Analyst")!;
+    const e = await receiveEmail({ from: "Amira Shah <AMIRA.SHAH@example.com>", subject: "Re: Research Analyst interview", body: "Tuesday works for me." });
+    expect(e.candidateId).toBe(ra.id); // job title in the subject picks the application
+    expect(e.direction).toBe("in");
+    const other = await receiveEmail({ from: "amira.shah@example.com", subject: "A question", body: "Hi" });
+    expect(apps.map((a) => a.id)).toContain(other.candidateId); // otherwise her newest application
+    const exported = await exportCandidate(V.kat, ra.id);
+    expect(JSON.stringify(exported)).toContain("Tuesday works for me.");
+  });
+
+  it("an email from an unknown address waits for Kat to file or discard it", async () => {
+    const e = await receiveEmail({ from: "someone.new@example.net", subject: "Hello", body: "From my other address" });
+    expect(e.candidateId).toBeNull();
+    await expect(fileEmail(V.hm, e.id, cvIds[0])).rejects.toThrow(/Only Kat/);
+    await fileEmail(V.kat, e.id, cvIds[0]);
+    expect((await db.emailLog.findUniqueOrThrow({ where: { id: e.id } })).candidateId).toBe(cvIds[0]);
+    await expect(discardEmail(V.kat, e.id)).rejects.toThrow(/already been filed/);
+    const junk = await receiveEmail({ from: "news@example.net", subject: "Newsletter", body: "..." });
+    await expect(discardEmail(V.none, junk.id)).rejects.toThrow(/Only Kat/);
+    await discardEmail(V.kat, junk.id);
+    expect(await db.emailLog.findUnique({ where: { id: junk.id } })).toBeNull();
+  });
+
+  it("Kat or the hiring manager can log an email that went outside the tool, such as a Round 2 invite", async () => {
+    const at = new Date(Date.now() - 3600_000);
+    const e = await logEmail(V.hm, cvIds[0], { direction: "out", at, subject: "Round 2 invite", body: "See you on Monday" });
+    expect(e).toMatchObject({ source: "logged", status: "sent", fromAddress: "careers@stlpartners.com" });
+    expect(e.loggedBy).toContain("Hana");
+    await expect(logEmail(V.screener, cvIds[0], { direction: "in", at, subject: "x", body: "" })).rejects.toThrow(/Only Kat or the hiring manager/);
+    await expect(logEmail(V.kat, cvIds[0], { direction: "in", at: new Date(Date.now() + 86_400_000), subject: "x", body: "" })).rejects.toThrow(/future/);
+  });
+
+  it("unfiled received emails are deleted 6 months after they arrive", async () => {
+    const e = await receiveEmail({ from: "old@example.net", subject: "Old", body: "", receivedAt: new Date(Date.now() - 1000) });
+    await deleteOldUnfiledEmails(new Date(Date.now() + 100 * 24 * 3600_000));
+    expect(await db.emailLog.findUnique({ where: { id: e.id } })).not.toBeNull();
+    await deleteOldUnfiledEmails(new Date(Date.now() + 190 * 24 * 3600_000));
+    expect(await db.emailLog.findUnique({ where: { id: e.id } })).toBeNull();
+  });
+});
+
+describe("Candidates tab: one profile per person across jobs", () => {
+  const appsFor = (email: string) => db.candidate.findMany({ where: { emailKey: email.toLowerCase() }, orderBy: { submittedAt: "asc" } });
+
+  it("only admins see the Candidates tab (a name search would get round blind scoring)", () => {
+    expect(canSeeCandidates(V.kat)).toBe(true);
+    for (const k of ["hm", "screener", "interviewer", "interviewer2", "director", "none"] as const) expect(canSeeCandidates(V[k])).toBe(false);
+  });
+
+  it("applications with the same email, ignoring capitals, join one profile", async () => {
+    const amira = await appsFor("amira.shah@example.com");
+    expect(amira).toHaveLength(2); // Research Analyst, then Graduate Consultant
+    expect(amira[0].personId).toBeTruthy();
+    expect(amira[1].personId).toBe(amira[0].personId);
+  });
+
+  it("search finds people by any part of their name or email, ignoring case", async () => {
+    const r = await listProfiles("amira SHAH");
+    expect(r).toHaveLength(1);
+    expect(r[0].applications.map((a) => a.roleTitle).sort()).toEqual(["Graduate Consultant", "Research Analyst"]);
+    expect(await listProfiles("example.org")).toHaveLength(1); // Ella's other email
+    expect(await listProfiles("nobody-by-this-name")).toHaveLength(0);
+  });
+
+  it("Kat can merge two profiles for the same person, and split them again", async () => {
+    const ella = await listProfiles("ella novak");
+    expect(ella).toHaveLength(2); // different emails
+    const [a, b] = ella;
+    await expect(mergePeople(V.hm, a.personId, b.personId)).rejects.toThrow(/Only an admin/);
+    await mergePeople(V.kat, a.personId, b.personId);
+    const merged = await listProfiles("ella novak");
+    expect(merged).toHaveLength(1);
+    expect(merged[0].applications).toHaveLength(2);
+    expect(await db.person.findUnique({ where: { id: b.personId } })).toBeNull();
+
+    await expect(splitApplication(V.none, merged[0].applications[0].id)).rejects.toThrow(/Only an admin/);
+    await splitApplication(V.kat, merged[0].applications[0].id);
+    expect(await listProfiles("ella novak")).toHaveLength(2);
+    await expect(splitApplication(V.kat, merged[0].applications[0].id)).rejects.toThrow(/only application/);
+  });
+
+  it("a new application from a known email joins the existing profile", async () => {
+    await db.role.update({ where: { slug: "research-analyst-2027" }, data: { status: "Open" } });
+    const app = { ...DEMO_CANDIDATES.reject, email: " TOM.REED@example.com " };
+    const r = await submitApplication("research-analyst-2027", app, { fileName: "cv.pdf", data: demoCv(app) }, new Date("2026-10-25T09:00:00Z"));
+    await db.role.update({ where: { slug: "research-analyst-2027" }, data: { status: "Interviewing" } });
+    expect(r.ok).toBe(true);
+    const tom = await appsFor("tom.reed@example.com");
+    expect(tom).toHaveLength(2);
+    expect(new Set(tom.map((t) => t.personId)).size).toBe(1);
+  });
+
+  it("deleting an application unlinks it from the profile; an empty profile is removed", async () => {
+    const amira = await appsFor("amira.shah@example.com");
+    const personId = amira[0].personId!;
+    await anonymiseCandidate(amira[0].id, "test", "Kat");
+    const gone = await db.candidate.findUniqueOrThrow({ where: { id: amira[0].id } });
+    expect(gone.personId).toBeNull();
+    expect(gone.emailKey).toBe("");
+    expect(await db.person.findUnique({ where: { id: personId } })).not.toBeNull(); // still holds the other application
+    await anonymiseCandidate(amira[1].id, "test", "Kat");
+    expect(await db.person.findUnique({ where: { id: personId } })).toBeNull();
+    expect(await listProfiles("amira")).toHaveLength(0);
   });
 });
 

@@ -24,7 +24,7 @@ export function DecisionPill({ decision }: { decision: string | null }) {
 }
 
 export function EmailStatusPill({ status }: { status: string }) {
-  const cls = status === "sent" ? "pass" : status === "scheduled" ? "review" : status === "cancelled" ? "na" : "reject";
+  const cls = status === "sent" || status === "received" ? "pass" : status === "scheduled" ? "review" : status === "cancelled" ? "na" : "reject";
   return <span className={`pill ${cls}`}>{status[0].toUpperCase() + status.slice(1)}</span>;
 }
 

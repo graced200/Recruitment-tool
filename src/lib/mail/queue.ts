@@ -84,7 +84,7 @@ export async function cancelEmail(emailId: string, actor: string) {
   });
   if (res.count === 0) throw new Error("This email has already been sent or cancelled");
   const e = await db.emailLog.findUniqueOrThrow({ where: { id: emailId } });
-  await audit("cancel_email", { candidateId: e.candidateId, detail: `Cancelled ${e.template} email`, actor });
+  await audit("cancel_email", { candidateId: e.candidateId ?? undefined, detail: `Cancelled ${e.template} email`, actor });
   return e;
 }
 

@@ -4,10 +4,11 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { actorName, requireCandidateManager } from "@/lib/auth/current";
-import { canCorrectOrDeleteCandidate, canSeeAuditLog, canSeeEqualOpportunities, canSetLegalHold } from "@/lib/access";
+import { canCorrectOrDeleteCandidate, canSeeAuditLog, canSeeCandidates, canSeeEqualOpportunities, canSetLegalHold, isJobManager } from "@/lib/access";
 import { formatMonth, formatUkDate, formatUkDateTime } from "@/lib/dates";
 import { EO_QUESTIONS } from "@/lib/formOptions";
 import { parseTemplates, templateName } from "@/lib/mail/templates";
+import { emailKind } from "@/lib/mail/inbox";
 import { countPdfPages } from "@/lib/redaction";
 import { readDecrypted } from "@/lib/storage";
 import { candidateLabel, parseStages, stageByKey } from "@/lib/stages";
@@ -16,7 +17,7 @@ import type { WrittenQuestion } from "@/lib/settings";
 import { MANUAL_CHECKS } from "@/lib/applications";
 import { ActionForm } from "../../../ActionForm";
 import { EmailStatusPill, OutcomePill, PrescreenPill, ResultPill } from "../../../ui";
-import { cancelEmailAction, correctAction, eraseAction, legalHoldAction, sendTemplateAction } from "../../actions";
+import { cancelEmailAction, correctAction, eraseAction, legalHoldAction, logEmailAction, sendTemplateAction } from "../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,16 @@ export default async function CandidateRecord({ params }: { params: Promise<{ id
     },
   });
   if (!c) notFound();
+  // The same person's other applications (held ones only), for the "Also applied" note.
+  const otherApps = c.personId
+    ? await db.candidate.findMany({
+        where: { personId: c.personId, anonymisedAt: null, id: { not: c.id } },
+        orderBy: { submittedAt: "desc" },
+        select: { id: true, roleId: true, submittedAt: true, outcome: true, role: { select: { title: true } } },
+      })
+    : [];
+  // A hiring manager only sees the other applications for jobs they manage; the profile is admin-only.
+  const visibleOtherApps = otherApps.filter((o) => isJobManager(v, o.roleId));
   await audit("view", { candidateId: c.id, roleId: c.roleId, actor: actorName(v), detail: "Full record (identity visible)" });
 
   const stages = parseStages(c.role.stagesJson);
@@ -80,6 +91,15 @@ export default async function CandidateRecord({ params }: { params: Promise<{ id
           <a className="btn small secondary" href={`/hr/candidates/${c.id}/export`}>Export everything</a>
         </div>
       </div>
+      {visibleOtherApps.length > 0 && (
+        <div className="notice" style={{ marginTop: 12, display: "block" }}>
+          <strong>Also applied:</strong>{" "}
+          {visibleOtherApps.map((o, i) => (
+            <span key={o.id}>{i > 0 && "; "}<Link href={`/hr/candidates/${o.id}`}>{o.role.title}</Link> on {formatUkDate(o.submittedAt.toISOString().slice(0, 10))} ({o.outcome.replace(/_/g, " ")})</span>
+          ))}
+          {canSeeCandidates(v) && c.personId && <> · <Link href={`/candidates/${c.personId}`}>Candidate profile</Link></>}
+        </div>
+      )}
       {c.deleteAfter && !c.legalHold && <p className="small muted">Data will be deleted automatically on {formatUkDate(c.deleteAfter.toISOString().slice(0, 10))} (6 months after the decision).</p>}
 
       <div className="card" style={{ marginTop: 16 }}>
@@ -126,22 +146,46 @@ export default async function CandidateRecord({ params }: { params: Promise<{ id
       </div>
 
       <div className="card">
-        <h2>Emails</h2>
+        <h2>Correspondence</h2>
         {c.emails.length === 0 ? <p className="muted">None.</p> : (
           <table>
             <tbody>
-              {c.emails.map((e) => (
+              {[...c.emails].sort((x, y) => (x.sentAt ?? x.sendAfter).getTime() - (y.sentAt ?? y.sendAfter).getTime()).map((e) => (
                 <tr key={e.id}>
-                  <td>{templateName(templates, e.template)}<div className="small muted">{e.subject} · from {e.fromAddress}</div></td>
+                  <td>
+                    <details>
+                      <summary>
+                        <strong>{e.direction === "in" ? "← " : "→ "}{emailKind(e) || templateName(templates, e.template)}</strong>
+                        <span className="small muted"> · {e.subject}</span>
+                      </summary>
+                      <div className="small muted" style={{ marginTop: 6 }}>From {e.fromAddress} to {e.toAddress}{e.loggedBy ? ` · logged by ${e.loggedBy.replace(/ <.*>$/, "")}` : ""}</div>
+                      <p className="small" style={{ whiteSpace: "pre-wrap" }}>{e.body}</p>
+                    </details>
+                  </td>
                   <td><EmailStatusPill status={e.status} /></td>
-                  <td className="small">{e.sentAt ? `Sent ${formatUkDateTime(e.sentAt)}` : e.cancelledAt ? `Cancelled ${formatUkDateTime(e.cancelledAt)}` : `Due ${formatUkDateTime(e.sendAfter)}`}</td>
+                  <td className="small">{e.sentAt ? `${e.direction === "in" ? "Received" : "Sent"} ${formatUkDateTime(e.sentAt)}` : e.cancelledAt ? `Cancelled ${formatUkDateTime(e.cancelledAt)}` : `Due ${formatUkDateTime(e.sendAfter)}`}</td>
                   <td>{e.status === "scheduled" && <ActionForm action={cancelEmailAction.bind(null, c.id, e.id)} submit="Cancel" secondary />}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <p className="small muted">Candidate replies to careers@ will be filed here once the mailbox is connected (phase 3).</p>
+        <p className="small muted">→ sent to the candidate, ← received from them. Replies to careers@ from the address on this application are filed here automatically.</p>
+        <details style={{ marginBottom: 12 }}>
+          <summary className="small"><strong>Log an email sent or received outside the tool</strong> (for example a Round 2 invite sent from Outlook)</summary>
+          <ActionForm action={logEmailAction.bind(null, c.id)} submit="Log email" secondary>
+            <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
+              <div className="field"><label>Direction</label>
+                <select name="direction" defaultValue="out"><option value="out">Sent to the candidate</option><option value="in">Received from the candidate</option></select>
+              </div>
+              <div className="field"><label>Date</label><input name="date" type="date" /></div>
+              <div className="field"><label>Time</label><input name="time" type="time" /></div>
+              <div className="field"><label>STL address</label><input name="stlAddress" type="email" placeholder="careers@stlpartners.com" /></div>
+            </div>
+            <div className="field" style={{ maxWidth: 480 }}><label>Subject</label><input name="subject" type="text" /></div>
+            <div className="field"><label>Message</label><textarea name="body" rows={5} /></div>
+          </ActionForm>
+        </details>
         {custom.length > 0 && (
           <ActionForm action={sendTemplateAction.bind(null, c.id)} submit="Send now" secondary>
             <div className="field" style={{ maxWidth: 360 }}>

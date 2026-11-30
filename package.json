@@ -34,5 +34,13 @@
     "tsx": "4.20.3",
     "typescript": "5.8.3",
     "vitest": "3.2.4"
+  },
+  "allowScripts": {
+    "@prisma/client@6.10.1": true,
+    "@prisma/engines@6.10.1": true,
+    "prisma@6.10.1": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "sharp@0.34.5": true
   }
 }

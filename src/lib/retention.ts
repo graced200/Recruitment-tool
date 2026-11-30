@@ -5,6 +5,7 @@
 import { db } from "./db";
 import { deleteStored } from "./storage";
 import { audit } from "./audit";
+import { emailKey, removeIfEmpty } from "./people";
 import { canCorrectOrDeleteCandidate, canSetLegalHold, isJobManager, type Viewer } from "./access";
 
 export const RETENTION_MONTHS = 6;
@@ -35,9 +36,12 @@ export async function anonymiseCandidate(candidateId: string, reason: string, ac
         applicationJson: "{}", adjustments: null, adjustmentsResponse: null, redactedAnswersJson: null,
         manualChecksJson: "{}", manualReason: null, outcomeReason: null, prescreenChecks: "[]",
         anonymisedAt: now, deleteAfter: null,
+        // Unlink from the candidate profile, so a deleted application can't be tied back to the person.
+        personId: null, emailKey: "",
       },
     }),
   ]);
+  await removeIfEmpty(c.personId);
   // The equal opportunities row has no identifying data and stays linked only to this anonymised row,
   // so anonymised EO breakdowns remain possible.
   await audit("anonymise", { roleId: c.roleId, actor, detail: `A candidate's data was deleted (${reason})` });
@@ -47,6 +51,15 @@ export async function anonymiseCandidate(candidateId: string, reason: string, ac
 export async function runRetention(now = new Date()): Promise<number> {
   const due = await db.candidate.findMany({ where: { deleteAfter: { lte: now }, legalHold: false, anonymisedAt: null }, select: { id: true } });
   for (const { id } of due) await anonymiseCandidate(id, "retention period ended", "System (retention)", now);
+  await deleteOldUnfiledEmails(now);
+  return due.length;
+}
+
+/** Received emails nobody filed against an application have no application clock: delete them 6 months after arrival. */
+export async function deleteOldUnfiledEmails(now = new Date()): Promise<number> {
+  const unfiled = await db.emailLog.findMany({ where: { candidateId: null, direction: "in" }, select: { id: true, sentAt: true, createdAt: true } });
+  const due = unfiled.filter((e) => retentionDeadline(e.sentAt ?? e.createdAt) <= now).map((e) => e.id);
+  if (due.length) await db.emailLog.deleteMany({ where: { id: { in: due } } });
   return due.length;
 }
 
@@ -69,7 +82,7 @@ export async function eraseOnRequest(v: Viewer, candidateId: string, reason: str
 export async function correctCandidate(v: Viewer, candidateId: string, data: { firstName: string; lastName: string; email: string; phone: string }) {
   if (!canCorrectOrDeleteCandidate(v)) throw new Error("Only Kat can correct a candidate's data");
   if (!data.firstName.trim() || !data.lastName.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(data.email)) throw new Error("Check the name and email address");
-  const c = await db.candidate.update({ where: { id: candidateId }, data });
+  const c = await db.candidate.update({ where: { id: candidateId }, data: { ...data, emailKey: emailKey(data.email) } });
   await audit("correct", { candidateId, roleId: c.roleId, actor: actorOf(v), detail: "Contact details corrected on request" });
 }
 

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireViewer } from "@/lib/auth/current";
-import { canSeeHrInformation, canSeeReports } from "@/lib/access";
+import { canSeeCandidates, canSeeHrInformation, canSeeReports } from "@/lib/access";
 import { mockSignInAllowed } from "@/lib/auth/session";
 import { signOut } from "../signin/actions";
 import NavLinks from "./NavLinks";
@@ -11,6 +11,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const v = await requireViewer();
   const tabs = [
     { href: "/jobs", label: "Jobs" },
+    ...(canSeeCandidates(v) ? [{ href: "/candidates", label: "Candidates" }] : []),
     { href: "/settings", label: "Settings" },
     ...(canSeeReports(v) ? [{ href: "/reports", label: "Reports" }] : []),
     ...(canSeeHrInformation(v) ? [{ href: "/hr", label: "HR information" }] : []),

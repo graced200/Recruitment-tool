@@ -9,8 +9,8 @@ experience). Where they differ, the brief wins. Decisions on top of both are in
 ## What's built
 
 **One shared experience.** Every signed-in user gets the same layout and navigation:
-**Jobs | Settings | Reports | HR information**. Permissions only hide what a person has no
-right to see (Reports and HR information are for Kat and hiring managers).
+**Jobs | Candidates | Settings | Reports | HR information**. Permissions only hide what a person has no
+right to see (Candidates is for admins; Reports and HR information are for Kat and hiring managers).
 
 - **Jobs:** a tile per Open, Interviewing or Closed job. Inside a job, the stage tabs come from the
   job's own configurable pipeline (Graduate Consultant: All › Pre-screening › CV screening ›
@@ -24,20 +24,26 @@ right to see (Reports and HR information are for Kat and hiring managers).
     hiring manager. Kat or the hiring manager clicks Progress or Reject; rejection emails go at
     once. "Release scores now" per round.
   - **Offer:** a simple list (offer declined, or exported and moved to SafeHR).
+- **Candidates (admins only):** search everyone by name or email. One profile per person with all
+  their applications across jobs (including reapplications), contact details, CVs and their correspondence
+  in both directions (emails sent from careers@, replies received there, and emails logged by hand). Same email joins one profile automatically; Kat can merge profiles or split
+  an application off. Each application still deletes on its own 6-month clock. Demo: Amira Shah
+  (two jobs, one profile) and Ella Novak (two emails, two profiles to merge).
 - **Settings:** personal notification settings.
 - **Reports:** pipeline per job (reached, pass rates, time per stage); equal opportunities section
   for Kat only, with small numbers suppressed.
 - **HR information:** jobs (status, closing date, latest graduation date, hiring manager, stages,
   eligibility settings, criteria, email templates), people (screening permission, invites, access),
-  the privacy notice text, the audit log (Kat), the mock outbox (Kat), and the full candidate
+  the privacy notice text, the audit log (Kat), the Inbox of emails received at careers@ (Kat; simulated in this mockup), the mock outbox (Kat), and the full candidate
   record (export, legal hold, correction, deletion).
 - **Data protection:** 6-month automatic deletion (anonymisation) with legal hold, subject access
   export, correction and erasure, separate equal opportunities storage with explicit consent.
 - **Reminders:** one daily email per scorer listing every candidate they still need to score.
 
 **Not built yet (phase 3):** Round 1 self-booking (private link, Outlook free/busy, Teams invite,
-reminder, "Withdrawn – no response"), and filing candidate replies to careers@ (including
-adjustments). Until then, progressing someone to Round 1 doesn't send the Round 1 invite, because
+reminder, "Withdrawn – no response"), and spotting the adjustments reply to the Round 1 invite.
+Received emails are filed against candidates already, but arrive only through the Inbox's simulate form
+until the careers@ mailbox is connected. Until then, progressing someone to Round 1 doesn't send the Round 1 invite, because
 it needs the booking link. **Phase 5:** Microsoft 365 sign-in and mail, UK hosting, backups.
 
 ## Running it
