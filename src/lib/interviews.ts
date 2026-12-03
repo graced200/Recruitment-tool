@@ -13,7 +13,7 @@ import { audit } from "./audit";
 import { isJobManager, type Viewer } from "./access";
 import { addWorkingDays, availability, clashesAt, describeClash, ukDate, type Person } from "./calendar";
 import { formatUkDateTime } from "./dates";
-import { parseTemplates, type TemplateKey } from "./mail/templates";
+import { parseTemplates, unknownPlaceholders, type TemplateKey } from "./mail/templates";
 import { sendNow } from "./mail/queue";
 import { sendStaffEmail } from "./mail/staff";
 import { parseStages, stageByKey } from "./stages";
@@ -48,17 +48,30 @@ type ScheduleInput = {
   templateKey: string; start: Date; durationMin: number; location: string; inviteeIds: string[];
   /** The organiser has checked with the interviewers that they can move what's in their calendar. */
   bookOverClashes?: boolean;
+  /** The invite's wording, edited by the organiser for this candidate only. Leave out to send the template as saved. */
+  subject?: string;
+  body?: string;
 };
 
 /** Schedule a Round 1 or Round 2 interview and send the invites. */
-export async function scheduleInterview(v: Viewer, candidateId: string, { templateKey, start, durationMin, location, inviteeIds, bookOverClashes = false }: ScheduleInput) {
+export async function scheduleInterview(v: Viewer, candidateId: string, { templateKey, start, durationMin, location, inviteeIds, bookOverClashes = false, subject, body }: ScheduleInput) {
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { role: true } });
   if (!isJobManager(v, c.roleId)) throw new Error("Only Kat or the hiring manager can schedule interviews");
   if (c.anonymisedAt || c.outcome !== "active") throw new Error("This candidate isn't active");
   const stage = stageByKey(parseStages(c.role.stagesJson), c.stage);
   if (stage?.kind !== "round1" && stage?.kind !== "round2") throw new Error("The candidate isn't at an interview stage");
   const kind: InterviewKind = stage.kind;
-  if (!inviteTemplates(c.role.templatesJson, kind).some(([k]) => k === templateKey)) throw new Error("Choose an invite template");
+  const template = inviteTemplates(c.role.templatesJson, kind).find(([k]) => k === templateKey)?.[1];
+  if (!template) throw new Error("Choose an invite template");
+  // Wording edited on the scheduling page applies to this email only.
+  const norm = (x: string) => x.replace(/\r\n/g, "\n").trim();
+  const edited = (subject !== undefined && norm(subject) !== norm(template.subject)) || (body !== undefined && norm(body) !== norm(template.body));
+  const wording = edited ? { subject: (subject ?? template.subject).trim(), body: norm(body ?? template.body) } : undefined;
+  if (wording) {
+    if (!wording.subject || !wording.body) throw new Error("The invite needs a subject and a message");
+    const unknown = unknownPlaceholders(wording);
+    if (unknown.length) throw new Error(`The invite has placeholders the tool doesn't know: ${unknown.map((p) => `{{${p}}}`).join(", ")}`);
+  }
   if (Number.isNaN(start.getTime()) || start.getTime() <= Date.now()) throw new Error("Choose a time in the future");
   if (!(durationMin >= 15 && durationMin <= 480)) throw new Error("Choose how long the interview is");
   if (!location.trim()) throw new Error("Say where the interview takes place");
@@ -87,7 +100,7 @@ export async function scheduleInterview(v: Viewer, candidateId: string, { templa
     format: location.trim(),
     interviewers: invited.map((p) => p.name).join(", "),
   };
-  const e = await sendNow({ candidateId, template: templateKey as TemplateKey, extraVars: vars });
+  const e = await sendNow({ candidateId, template: templateKey as TemplateKey, extraVars: vars, wording });
   if (e.status !== "sent") throw new Error(`Email ${e.status}${e.error ? `: ${e.error}` : ""}`);
   const invite = await db.emailLog.update({
     where: { id: e.id },
@@ -105,7 +118,7 @@ export async function scheduleInterview(v: Viewer, candidateId: string, { templa
   }
   await audit("interview_scheduled", {
     candidateId, roleId: c.roleId, actor: actorOf(v),
-    detail: `${stage.name}: ${formatUkDateTime(start)} with ${vars.interviewers}${clashes.length ? `; booked over ${clashes.map(describeClash).join("; ")}` : ""}`,
+    detail: `${stage.name}: ${formatUkDateTime(start)} with ${vars.interviewers}${wording ? "; invite wording edited for this candidate" : ""}${clashes.length ? `; booked over ${clashes.map(describeClash).join("; ")}` : ""}`,
   });
   return invite;
 }

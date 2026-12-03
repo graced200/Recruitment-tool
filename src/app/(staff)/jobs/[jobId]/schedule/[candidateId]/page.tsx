@@ -10,6 +10,7 @@ import {
 import { parseStages, stageByKey } from "@/lib/stages";
 import { ActionForm } from "../../../../ActionForm";
 import { scheduleInterviewAction } from "../../../actions";
+import { InviteWording, type InviteOption } from "./InviteWording";
 
 export const dynamic = "force-dynamic";
 
@@ -92,7 +93,10 @@ export default async function Schedule({
   const dates = Array.from({ length: 5 }, (_, i) => addDays(week, i));
   const grid = people.length ? await availability(people, dates, dur, new Date()) : [];
   const qs = (w: string) => `?week=${w}&dur=${dur}${chosen.map((id) => `&with=${id}`).join("")}`;
-  const templates = inviteTemplates(c.role.templatesJson, kind);
+  const files = await db.templateAttachment.findMany({ where: { roleId: jobId }, orderBy: { createdAt: "asc" } });
+  const options: InviteOption[] = inviteTemplates(c.role.templatesJson, kind).map(([k, t]) => ({
+    key: k, name: t.name, subject: t.subject, body: t.body, files: files.filter((f) => f.templateKey === k).map((f) => f.fileName),
+  }));
 
   return (
     <>
@@ -141,16 +145,9 @@ export default async function Schedule({
             <label className="small" style={{ display: "block", marginTop: 8, fontWeight: 400 }}>
               <input type="checkbox" name="bookOverClashes" value="yes" /> If I&apos;ve picked an amber time, I&apos;ve checked with the interviewers that they can move what&apos;s in their calendar
             </label>
-            <div className="row" style={{ gap: 12, flexWrap: "wrap", marginTop: 12 }}>
-              <div className="field"><label>Invite template</label>
-                <select name="template" defaultValue={BUILT_IN_INVITE[kind]}>{templates.map(([k, t]) => <option key={k} value={k}>{t.name}</option>)}</select>
-              </div>
-              <div className="field" style={{ flex: 1, minWidth: 240 }}><label>Location</label>
-                <input name="location" type="text" defaultValue={DEFAULT_LOCATION[kind]} />
-              </div>
-            </div>
+            <InviteWording options={options} initial={BUILT_IN_INVITE[kind]} templatesPage={`/hr/jobs/${jobId}`} defaultLocation={DEFAULT_LOCATION[kind]} />
             <p className="small muted" style={{ marginTop: 0 }}>
-              Invite templates are edited in HR information › Jobs › {c.role.title} › Email templates. Interviewers: {people.map((p) => p.name).join(", ")}.
+              Interviewers: {people.map((p) => p.name).join(", ")}.
               {(kind === "round1" ? c.round1At : c.round2At) && ` Currently recorded: ${formatUkDateTime((kind === "round1" ? c.round1At : c.round2At)!)}.`}
             </p>
           </ActionForm>

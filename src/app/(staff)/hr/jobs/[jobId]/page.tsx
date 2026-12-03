@@ -19,8 +19,9 @@ import { ALLOWED_EXTENSIONS, formatSize } from "@/lib/mail/attachments";
 
 export const dynamic = "force-dynamic";
 
-export default async function JobSettings({ params }: { params: Promise<{ jobId: string }> }) {
+export default async function JobSettings({ params, searchParams }: { params: Promise<{ jobId: string }>; searchParams: Promise<{ template?: string }> }) {
   const { jobId } = await params;
+  const openTemplate = (await searchParams).template;
   const v = await requireJobManager(jobId);
   const job = await db.role.findUnique({ where: { id: jobId }, include: { cycles: { orderBy: { createdAt: "desc" }, take: 1 }, hiringManager: true, _count: { select: { candidates: true } } } });
   if (!job) notFound();
@@ -155,7 +156,7 @@ export default async function JobSettings({ params }: { params: Promise<{ jobId:
           <table style={{ marginTop: 6 }}><tbody>{PLACEHOLDERS.map((p) => <tr key={p.key}><td><code>{`{{${p.key}}}`}</code></td><td>{p.description}</td></tr>)}</tbody></table>
         </details>
         {Object.entries(templates).map(([k, t]) => (
-          <details key={k} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
+          <details key={k} id={`template-${k}`} open={openTemplate === k} style={{ scrollMarginTop: 16, borderTop: "1px solid var(--line)", padding: "10px 0" }}>
             <summary style={{ cursor: "pointer", fontWeight: 500 }}>{t.name} {isBuiltIn(k) ? <span className="pill na">Sent by the tool</span> : <span className="pill neutral">Your template</span>}{files.some((f) => f.templateKey === k) && <span className="small muted"> · {files.filter((f) => f.templateKey === k).length} file{files.filter((f) => f.templateKey === k).length === 1 ? "" : "s"} attached</span>}</summary>
             <div style={{ marginTop: 10 }}>
               <ActionForm action={templateAction.bind(null, jobId, k)} submit="Save template" secondary>

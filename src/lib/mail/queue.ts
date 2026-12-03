@@ -12,13 +12,15 @@ type ScheduleOpts = {
   template: TemplateKey;
   sendAfter: Date;
   extraVars?: Record<string, string>;
+  /** Wording changed for this one email; the template itself is unchanged. Placeholders are still filled. */
+  wording?: { subject: string; body: string };
 };
 
-export async function scheduleEmail({ candidateId, template, sendAfter, extraVars = {} }: ScheduleOpts) {
+export async function scheduleEmail({ candidateId, template, sendAfter, extraVars = {}, wording }: ScheduleOpts) {
   const c = await db.candidate.findUniqueOrThrow({ where: { id: candidateId }, include: { role: true } });
   const t = parseTemplates(c.role.templatesJson)[template];
   if (!t) throw new Error(`No "${template}" email template for this role`);
-  const { subject, body, missing } = renderTemplate(t, {
+  const { subject, body, missing } = renderTemplate(wording ?? t, {
     firstName: c.firstName,
     lastName: c.lastName,
     fullName: `${c.firstName} ${c.lastName}`,

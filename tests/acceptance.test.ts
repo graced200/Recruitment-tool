@@ -20,6 +20,7 @@ import { staffCalendar } from "@/lib/staffCalendar";
 import { addAttachment, removeAttachment } from "@/lib/mail/attachments";
 import { createTemplate, deleteTemplate } from "@/lib/roleAdmin";
 import { sendNow } from "@/lib/mail/queue";
+import { parseTemplates } from "@/lib/mail/templates";
 import { exportCandidate } from "@/lib/exportCandidate";
 import { runReminders } from "@/lib/reminders";
 import { parseStages } from "@/lib/stages";
@@ -368,6 +369,27 @@ describe("Interview scheduling and calendar availability", () => {
   it("only a candidate at Round 2 can be scheduled this way", async () => {
     const earlier = await db.candidate.findFirstOrThrow({ where: { roleId: jobId, stage: "cv_screening", outcome: "active" } });
     await expect(scheduleInterview(V.kat, earlier.id, { templateKey: "round2Invite", start: new Date(Date.now() + 86_400_000), durationMin: 60, location: "x", inviteeIds: [V.hm.id] })).rejects.toThrow(/isn't at an interview stage/);
+  });
+
+  it("the organiser can change the invite wording for one candidate without changing the saved template", async () => {
+    const c = await round2Candidate();
+    const panel = panelOf(c);
+    const days = Array.from({ length: 5 }, (_, i) => addDays(addDays(mondayOf(ukDate(new Date())), 28), i));
+    const free = (await availability(panel, days, 60, new Date())).flatMap((d) => d.slots).find((x) => x.clashes.length === 0)!;
+    const saved = parseTemplates((await db.role.findUniqueOrThrow({ where: { id: jobId } })).templatesJson).round2Invite;
+    const input = { templateKey: "round2Invite", start: free.start, durationMin: 60, location: "London office", inviteeIds: panel.map((p) => p.id) };
+    const body = saved.body.replace("We look forward to meeting you!", "Parking is available on site.\n\nWe look forward to meeting you!");
+
+    await expect(scheduleInterview(V.kat, c.id, { ...input, body: `${body} {{madeUp}}` })).rejects.toThrow(/placeholders the tool doesn't know: \{\{madeUp\}\}/);
+    const e = await scheduleInterview(V.kat, c.id, { ...input, subject: "Your final stage interview, {{firstName}}", body });
+    expect(e.subject).toBe(`Your final stage interview, ${c.firstName}`);
+    expect(e.body).toContain("Parking is available on site.");
+    expect(e.body).toContain("London office"); // placeholders are still filled
+    expect(e.body).not.toContain("{{");
+    const after = parseTemplates((await db.role.findUniqueOrThrow({ where: { id: jobId } })).templatesJson).round2Invite;
+    expect(after.body).toBe(saved.body);
+    const logged = await db.auditLog.findFirstOrThrow({ where: { candidateId: c.id, action: "interview_scheduled" }, orderBy: { at: "desc" } });
+    expect(logged.detail).toContain("invite wording edited");
   });
 
   it("the organiser can also schedule Round 1 themselves, seeing the two interviewers' calendars", async () => {

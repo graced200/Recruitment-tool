@@ -151,6 +151,8 @@ export async function scheduleInterviewAction(jobId: string, candidateId: string
       location: s(fd, "location"),
       inviteeIds: fd.getAll("with").map(String),
       bookOverClashes: s(fd, "bookOverClashes") === "yes",
+      subject: fd.get("subject") === null ? undefined : s(fd, "subject"),
+      body: fd.get("body") === null ? undefined : String(fd.get("body")),
     });
     summary = `Invite sent to the candidate and calendar invites to the interviewers (${e.toAddress})`;
   }, "");
